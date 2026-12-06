@@ -1,6 +1,6 @@
 //go:build !windows
 
-package tunnel
+package ssh
 
 import (
 	"fmt"
@@ -20,13 +20,13 @@ import (
 // A private OpenSSH agent keeps an unlocked key available to the detached
 // tunnel after sshkeeper exits. Neither the passphrase nor the key is written
 // to a temporary file; the agent socket lives in a 0700 directory.
-func supportsPassphraseBackground() bool { return true }
+func SupportsPassphraseAgent() bool { return true }
 
 var agentPIDPattern = regexp.MustCompile(`SSH_AGENT_PID=([0-9]+)`)
 
-func startPassphraseAgent(identityFile, passphrase string) (*passphraseAgent, error) {
+func parseAgentKey(identityFile, passphrase string) (any, error) {
 	if strings.TrimSpace(identityFile) == "" {
-		return nil, fmt.Errorf("key+passphrase tunnel requires an identity file")
+		return nil, fmt.Errorf("key+passphrase authentication requires an identity file")
 	}
 	if strings.HasPrefix(identityFile, "~/") {
 		home, err := os.UserHomeDir()
@@ -47,6 +47,14 @@ func startPassphraseAgent(identityFile, passphrase string) (*passphraseAgent, er
 		return nil, fmt.Errorf("unlock SSH identity (check its passphrase): %w", err)
 	}
 
+	return privateKey, nil
+}
+
+func StartPassphraseAgent(identityFile, passphrase string) (*PassphraseAgent, error) {
+	privateKey, err := parseAgentKey(identityFile, passphrase)
+	if err != nil {
+		return nil, err
+	}
 	dir, err := os.MkdirTemp("", "sk-agent-")
 	if err != nil {
 		return nil, fmt.Errorf("create SSH agent directory: %w", err)
@@ -67,21 +75,35 @@ func startPassphraseAgent(identityFile, passphrase string) (*passphraseAgent, er
 		_ = os.RemoveAll(dir)
 		return nil, fmt.Errorf("invalid ssh-agent process ID: %w", err)
 	}
-	result := &passphraseAgent{pid: pid, dir: dir, socket: socket}
-	conn, err := net.Dial("unix", socket)
-	if err != nil {
-		stopPassphraseAgent(pid, dir)
-		return nil, fmt.Errorf("connect to isolated ssh-agent: %w", err)
-	}
-	defer conn.Close()
-	if err := agent.NewClient(conn).Add(agent.AddedKey{PrivateKey: privateKey, Comment: "sshkeeper background tunnel"}); err != nil {
-		stopPassphraseAgent(pid, dir)
-		return nil, fmt.Errorf("load SSH identity into isolated agent: %w", err)
+	result := &PassphraseAgent{PID: pid, Dir: dir, Socket: socket}
+	if err := result.addKey(privateKey); err != nil {
+		StopPassphraseAgent(pid, dir)
+		return nil, err
 	}
 	return result, nil
 }
 
-func stopPassphraseAgent(pid int, dir string) {
+func (a *PassphraseAgent) Add(identityFile, passphrase string) error {
+	key, err := parseAgentKey(identityFile, passphrase)
+	if err != nil {
+		return err
+	}
+	return a.addKey(key)
+}
+
+func (a *PassphraseAgent) addKey(key any) error {
+	conn, err := net.Dial("unix", a.Socket)
+	if err != nil {
+		return fmt.Errorf("connect to isolated ssh-agent: %w", err)
+	}
+	defer conn.Close()
+	if err := agent.NewClient(conn).Add(agent.AddedKey{PrivateKey: key, Comment: "sshkeeper managed connection"}); err != nil {
+		return fmt.Errorf("load SSH identity into isolated agent: %w", err)
+	}
+	return nil
+}
+
+func StopPassphraseAgent(pid int, dir string) {
 	// Tunnel state is persisted on disk. Never trust its directory field
 	// blindly: RemoveAll on a forged or corrupt value would be destructive.
 	clean := filepath.Clean(dir)

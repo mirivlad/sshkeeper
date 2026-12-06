@@ -1,6 +1,6 @@
 //go:build !windows
 
-package tunnel
+package ssh
 
 import (
 	"net"
@@ -24,19 +24,19 @@ func TestPassphraseAgentLoadsEncryptedEd25519Key(t *testing.T) {
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("generate encrypted test key: %v: %s", err, output)
 	}
-	if _, err := startPassphraseAgent(keyPath, "wrong-passphrase"); err == nil {
+	if _, err := StartPassphraseAgent(keyPath, "wrong-passphrase"); err == nil {
 		t.Fatal("wrong passphrase unexpectedly accepted")
 	}
 
-	managed, err := startPassphraseAgent(keyPath, "test-passphrase")
+	managed, err := StartPassphraseAgent(keyPath, "test-passphrase")
 	if err != nil {
 		t.Fatalf("start isolated agent: %v", err)
 	}
-	t.Cleanup(func() { stopPassphraseAgent(managed.pid, managed.dir) })
-	if managed.pid <= 0 {
-		t.Fatalf("invalid ssh-agent PID %d", managed.pid)
+	t.Cleanup(func() { StopPassphraseAgent(managed.PID, managed.Dir) })
+	if managed.PID <= 0 {
+		t.Fatalf("invalid ssh-agent PID %d", managed.PID)
 	}
-	conn, err := net.Dial("unix", managed.socket)
+	conn, err := net.Dial("unix", managed.Socket)
 	if err != nil {
 		t.Fatalf("connect to agent: %v", err)
 	}
@@ -48,8 +48,8 @@ func TestPassphraseAgentLoadsEncryptedEd25519Key(t *testing.T) {
 	if len(keys) != 1 {
 		t.Fatalf("agent has %d identities; want 1", len(keys))
 	}
-	stopPassphraseAgent(managed.pid, managed.dir)
-	if _, err := os.Stat(managed.dir); !os.IsNotExist(err) {
+	StopPassphraseAgent(managed.PID, managed.Dir)
+	if _, err := os.Stat(managed.Dir); !os.IsNotExist(err) {
 		t.Fatalf("agent private directory not removed: %v", err)
 	}
 }

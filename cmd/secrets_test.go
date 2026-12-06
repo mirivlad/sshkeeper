@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/mirivlad/sshkeeper/internal/db"
 	"github.com/mirivlad/sshkeeper/internal/model"
 	"github.com/mirivlad/sshkeeper/internal/vault"
 )
@@ -182,5 +183,47 @@ func TestFormTestVaultFuncUsesFormSecretWhenProvided(t *testing.T) {
 	}
 	if got != "typed-password" {
 		t.Fatalf("expected typed password, got %q", got)
+	}
+}
+
+func TestFormTestVaultFuncDoesNotUseTargetSecretForBastion(t *testing.T) {
+	f := formTestVaultFunc(func(alias, kind string) (string, error) {
+		if alias != "jump" || kind != "key_passphrase" {
+			return "", fmt.Errorf("unexpected lookup")
+		}
+		return "jump-secret", nil
+	}, &model.Server{Alias: "target", AuthMethod: model.AuthKeyPassphrase}, "target-secret")
+	got, err := f("jump", "key_passphrase")
+	if err != nil || got != "jump-secret" {
+		t.Fatalf("jump secret mismatch: %v", err)
+	}
+}
+
+func TestServerVaultFuncUsesBastionStableID(t *testing.T) {
+	v := newUnlockedTestVault(t)
+	testDB, err := db.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer testDB.Close()
+	previous := appDB
+	appDB = testDB
+	t.Cleanup(func() { appDB = previous })
+	target := &model.Server{Alias: "target", Host: "target.example", Port: 22, User: "user", AuthMethod: model.AuthKeyPassphrase}
+	jump := &model.Server{Alias: "jump", Host: "jump.example", Port: 22, User: "user", AuthMethod: model.AuthKeyPassphrase}
+	for _, profile := range []*model.Server{target, jump} {
+		if err := appDB.CreateServer(profile); err != nil {
+			t.Fatal(err)
+		}
+		if err := v.Put(stableServerSecretID(profile.ID, secretKeyPassphrase), secretKeyPassphrase, []byte(profile.Alias+"-secret")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f := vaultFuncForServer(v, target)
+	for _, profile := range []*model.Server{target, jump} {
+		got, err := f(profile.Alias, secretKeyPassphrase)
+		if err != nil || got != profile.Alias+"-secret" {
+			t.Fatalf("wrong secret for %s: %v", profile.Alias, err)
+		}
 	}
 }

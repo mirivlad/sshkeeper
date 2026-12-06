@@ -368,6 +368,13 @@ sshkeeper route show prod
 # ProxyJump: bastion,dmz-gw
 ```
 
+On Linux and macOS, profile-based bastions can use passphrase-protected keys.
+Each encrypted jump identity is unlocked with its own vault secret into a
+private connection agent; ordinary key and system-agent profiles still work.
+This applies to SSH sessions, connection tests, remote commands and tunnels.
+On Windows use the system SSH agent for encrypted bastions. Password-authenticated
+intermediate profiles are not supported.
+
 ### Port forwards
 
 A **port forward** is a saved rule that describes how to tunnel traffic through SSH.
@@ -431,9 +438,9 @@ sshkeeper tunnel stop-all
 
 All TUI tunnel actions and CLI `--forward-only`/`--background` require at least
 one enabled forward. Background tunnels run detached with `ssh -N` and currently
-support key or SSH-agent authentication only. Use foreground
-`sshkeeper tunnel <alias>` or `--forward-only` for password and
-key-passphrase authentication so the PTY prompt handler can provide the secret.
+support key or SSH-agent authentication, and on Linux/macOS also encrypted
+keys (including profile-based jump hosts). Use foreground
+`sshkeeper tunnel <alias>` or `--forward-only` for password authentication.
 Stop the foreground no-shell mode with `Ctrl+C` to return to sshkeeper.
 
 ### Connect vs Tunnel

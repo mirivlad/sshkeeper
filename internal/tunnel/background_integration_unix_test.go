@@ -18,10 +18,19 @@ import (
 
 	"github.com/mirivlad/sshkeeper/internal/config"
 	"github.com/mirivlad/sshkeeper/internal/model"
+	keeperSSH "github.com/mirivlad/sshkeeper/internal/ssh"
 	gossh "golang.org/x/crypto/ssh"
 )
 
 func TestPassphraseBackgroundTunnelForwardsTraffic(t *testing.T) {
+	for _, tc := range []struct {
+		hops            int
+		encryptedTarget bool
+	}{{0, true}, {1, true}, {2, true}, {1, false}, {2, false}} {
+		t.Run(fmt.Sprintf("%d-hops-encrypted-target-%t", tc.hops, tc.encryptedTarget), func(t *testing.T) { testEncryptedRoute(t, tc.hops, tc.encryptedTarget) })
+	}
+}
+func testEncryptedRoute(t *testing.T, hops int, encryptedTarget bool) {
 	for _, tool := range []string{"ssh", "ssh-agent", "ssh-keygen"} {
 		if _, err := exec.LookPath(tool); err != nil {
 			t.Skipf("%s is not installed", tool)
@@ -36,17 +45,34 @@ func TestPassphraseBackgroundTunnelForwardsTraffic(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	keyFile := filepath.Join(t.TempDir(), "id_ed25519")
-	if output, err := exec.Command("ssh-keygen", "-q", "-t", "ed25519", "-N", "private-key-pass", "-f", keyFile).CombinedOutput(); err != nil {
-		t.Fatalf("ssh-keygen: %v: %s", err, output)
-	}
-	pubBytes, err := os.ReadFile(keyFile + ".pub")
-	if err != nil {
-		t.Fatal(err)
-	}
-	pub, _, _, _, err := gossh.ParseAuthorizedKey(pubBytes)
-	if err != nil {
-		t.Fatal(err)
+	keys := map[string]gossh.PublicKey{}
+	profiles := map[int64]*model.Server{}
+	secrets := map[string]string{}
+	for i := 0; i <= hops; i++ {
+		alias := fmt.Sprintf("profile-%d", i)
+		pass := fmt.Sprintf("private-key-pass-%d", i)
+		auth := model.AuthKeyPassphrase
+		if i == hops && !encryptedTarget {
+			pass = ""
+			auth = model.AuthKey
+		}
+		keyFile := filepath.Join(t.TempDir(), "id_ed25519")
+		if output, err := exec.Command("ssh-keygen", "-q", "-t", "ed25519", "-N", pass, "-f", keyFile).CombinedOutput(); err != nil {
+			t.Fatalf("ssh-keygen: %v: %s", err, output)
+		}
+		pubBytes, err := os.ReadFile(keyFile + ".pub")
+		if err != nil {
+			t.Fatal(err)
+		}
+		pub, _, _, _, err := gossh.ParseAuthorizedKey(pubBytes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		keys[alias] = pub
+		if pass != "" {
+			secrets[alias] = pass
+		}
+		profiles[int64(i+1)] = &model.Server{ID: int64(i + 1), Alias: alias, User: alias, Host: "127.0.0.1", AuthMethod: auth, IdentityFile: keyFile}
 	}
 	_, hostPrivate, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -57,8 +83,8 @@ func TestPassphraseBackgroundTunnelForwardsTraffic(t *testing.T) {
 		t.Fatal(err)
 	}
 	sshServerConfig := &gossh.ServerConfig{
-		PublicKeyCallback: func(_ gossh.ConnMetadata, presented gossh.PublicKey) (*gossh.Permissions, error) {
-			if !bytes.Equal(presented.Marshal(), pub.Marshal()) {
+		PublicKeyCallback: func(meta gossh.ConnMetadata, presented gossh.PublicKey) (*gossh.Permissions, error) {
+			if pub := keys[meta.User()]; pub == nil || !bytes.Equal(presented.Marshal(), pub.Marshal()) {
 				return nil, fmt.Errorf("unknown SSH identity")
 			}
 			return nil, nil
@@ -104,6 +130,26 @@ func TestPassphraseBackgroundTunnelForwardsTraffic(t *testing.T) {
 				defer remote.Close()
 				go gossh.DiscardRequests(reqs)
 				for incoming := range channels {
+					if incoming.ChannelType() == "session" {
+						ch, requests, err := incoming.Accept()
+						if err != nil {
+							continue
+						}
+						go func() {
+							defer ch.Close()
+							for req := range requests {
+								if req.Type != "exec" {
+									_ = req.Reply(false, nil)
+									continue
+								}
+								_ = req.Reply(true, nil)
+								_, _ = io.WriteString(ch, "SSHKEEPER_OK")
+								_, _ = ch.SendRequest("exit-status", false, gossh.Marshal(struct{ Status uint32 }{0}))
+								return
+							}
+						}()
+						continue
+					}
 					if incoming.ChannelType() != "direct-tcpip" {
 						_ = incoming.Reject(gossh.UnknownChannelType, "only direct TCP forwarding is supported")
 						continue
@@ -146,26 +192,51 @@ func TestPassphraseBackgroundTunnelForwardsTraffic(t *testing.T) {
 	}
 	localPort := local.Addr().(*net.TCPAddr).Port
 	_ = local.Close()
-	state, err := StartResolvedWithVault(
-		&config.Config{SSH: config.SSHConfig{Binary: "ssh"}},
-		&model.Server{
-			ID: 1, Alias: "encrypted", Host: "127.0.0.1",
-			Port: listener.Addr().(*net.TCPAddr).Port, User: "test",
-			AuthMethod: model.AuthKeyPassphrase, IdentityFile: keyFile,
-		},
+	for _, profile := range profiles {
+		profile.Port = listener.Addr().(*net.TCPAddr).Port
+	}
+	target := profiles[int64(hops+1)]
+	for i := 1; i <= hops; i++ {
+		target.Route.Hops = append(target.Route.Hops, model.RouteHop{ServerID: int64(i), IsProfile: true})
+	}
+	resolve := func(id int64) (*model.Server, error) {
+		if p := profiles[id]; p != nil {
+			return p, nil
+		}
+		return nil, fmt.Errorf("unknown profile %d", id)
+	}
+	getVault := func(alias, kind string) (string, error) {
+		if secret, ok := secrets[alias]; ok && kind == "key_passphrase" {
+			return secret, nil
+		}
+		return "", fmt.Errorf("unexpected vault request: %s/%s", alias, kind)
+	}
+	cfg := &config.Config{SSH: config.SSHConfig{Binary: "ssh", ConnectTimeoutSec: 5, TestCommand: "echo SSHKEEPER_OK"}}
+	if hops > 0 {
+		// In foreground, the target's passphrase remains on its original PTY flow.
+		// A temporary agent holds only the jump identities.
+		inv, err := keeperSSH.PrepareSSHInvocationWithVault(target, nil, false, resolve, getVault, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir, path := inv.Agent.Dir, inv.ConfigPath
+		inv.Cleanup()
+		for _, path := range []string{dir, path} {
+			if _, err := os.Stat(path); !os.IsNotExist(err) {
+				t.Fatalf("cleanup left %s: %v", path, err)
+			}
+		}
+		ok, output := keeperSSH.TestResolved(cfg, target, resolve, getVault)
+		if !ok {
+			t.Fatalf("foreground route: %s", output)
+		}
+	}
+	state, err := StartResolvedWithVault(cfg, target,
 		[]*model.Forward{{
 			ID: 1, Type: model.ForwardLocal, Enabled: true,
 			LocalAddr: "127.0.0.1", LocalPort: localPort,
 			RemoteAddr: "127.0.0.1", RemotePort: backend.Addr().(*net.TCPAddr).Port,
-		}},
-		true, nil,
-		func(alias, kind string) (string, error) {
-			if alias != "encrypted" || kind != "key_passphrase" {
-				return "", fmt.Errorf("unexpected vault request: %s/%s", alias, kind)
-			}
-			return "private-key-pass", nil
-		},
-	)
+		}}, true, resolve, getVault)
 	if err != nil {
 		t.Fatalf("start background tunnel: %v", err)
 	}

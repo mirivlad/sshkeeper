@@ -261,7 +261,7 @@ func tunnelCommandSkipsStartupVaultUnlock(args []string) bool {
 	for _, arg := range args[1:] {
 		if arg == "--background" {
 			// Preserve zero-prompt startup for plain key/agent profiles.
-			// The tunnel command unlocks the vault only for key_passphrase.
+			// The tunnel command unlocks the vault for encrypted target or route keys.
 			return true
 		}
 	}

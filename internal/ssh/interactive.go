@@ -44,7 +44,7 @@ func StartInteractiveResolved(cfg *config.Config, server *model.Server, resolve 
 	if err := EnsureSSHBinary(cfg.SSH.Binary); err != nil {
 		return nil, err
 	}
-	invocation, err := PrepareSSHInvocation(server, nil, false, resolve)
+	invocation, err := PrepareSSHInvocationWithVault(server, nil, false, resolve, getVault, false)
 	if err != nil {
 		return nil, err
 	}

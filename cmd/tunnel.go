@@ -34,7 +34,11 @@ var tunnelCmd = &cobra.Command{
 			if err := validateBackgroundTunnel(server, forwards); err != nil {
 				return err
 			}
-			if server.AuthMethod == model.AuthKeyPassphrase {
+			plan, err := ssh.PlanConnection(server, dbProfileResolver)
+			if err != nil {
+				return err
+			}
+			if plan.NeedsVault() {
 				if err := unlockVaultForSession(); err != nil {
 					return err
 				}

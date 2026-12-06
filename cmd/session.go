@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"syscall"
 
-	"github.com/mirivlad/sshkeeper/internal/model"
 	"github.com/mirivlad/sshkeeper/internal/ssh"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
@@ -20,7 +19,11 @@ var sessionConnectCmd = &cobra.Command{
 		if err != nil {
 			return fmt.Errorf("%s", trf("server not found: %s", "сервер не найден: %s", alias))
 		}
-		if server.AuthMethod == model.AuthPassword || server.AuthMethod == model.AuthKeyPassphrase {
+		plan, err := ssh.PlanConnection(server, dbProfileResolver)
+		if err != nil {
+			return err
+		}
+		if plan.NeedsVault() {
 			if err := unlockVaultForSession(); err != nil {
 				return err
 			}

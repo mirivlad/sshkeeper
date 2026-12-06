@@ -206,7 +206,7 @@ func deleteVaultSecrets(v *vault.Vault, alias string, secretType string) error {
 
 func formTestVaultFunc(getVault ssh.VaultFunc, server *model.Server, formSecret string) ssh.VaultFunc {
 	return func(serverAlias string, secretType string) (string, error) {
-		if (secretType == secretSSHPassword || secretType == secretKeyPassphrase) && formSecret != "" {
+		if serverAlias == server.Alias && (secretType == secretSSHPassword || secretType == secretKeyPassphrase) && formSecret != "" {
 			return formSecret, nil
 		}
 		return getVault(serverAlias, secretType)
@@ -214,11 +214,22 @@ func formTestVaultFunc(getVault ssh.VaultFunc, server *model.Server, formSecret 
 }
 
 func vaultFuncForServer(v *vault.Vault, server *model.Server) ssh.VaultFunc {
-	return func(_ string, secretType string) (string, error) {
+	return func(alias string, secretType string) (string, error) {
 		if !v.IsUnlocked() {
 			return "", fmt.Errorf("%s", vaultLockedProcessMessage())
 		}
-		data, err := getServerSecret(v, server, secretType)
+		profile := server
+		if alias != server.Alias {
+			if appDB == nil {
+				return "", fmt.Errorf("cannot resolve vault profile %s", alias)
+			}
+			var err error
+			profile, err = appDB.GetServer(alias)
+			if err != nil {
+				return "", err
+			}
+		}
+		data, err := getServerSecret(v, profile, secretType)
 		if err != nil {
 			return "", err
 		}

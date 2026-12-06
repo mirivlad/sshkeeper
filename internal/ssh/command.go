@@ -77,7 +77,7 @@ func ConnectResolved(cfg *config.Config, server *model.Server, resolve ProfileRe
 	if err := EnsureSSHBinary(cfg.SSH.Binary); err != nil {
 		return err
 	}
-	invocation, err := PrepareSSHInvocation(server, nil, false, resolve)
+	invocation, err := PrepareSSHInvocationWithVault(server, nil, false, resolve, getVault, false)
 	if err != nil {
 		return err
 	}
@@ -97,7 +97,7 @@ func RunCommandResolved(cfg *config.Config, server *model.Server, resolve Profil
 	if err := EnsureSSHBinary(cfg.SSH.Binary); err != nil {
 		return err
 	}
-	invocation, err := PrepareSSHInvocation(server, nil, false, resolve)
+	invocation, err := PrepareSSHInvocationWithVault(server, nil, false, resolve, getVault, false)
 	if err != nil {
 		return err
 	}
@@ -114,7 +114,7 @@ func RunCommandOutputResolved(cfg *config.Config, server *model.Server, resolve 
 	if err := EnsureSSHBinary(cfg.SSH.Binary); err != nil {
 		return "", err
 	}
-	invocation, err := PrepareSSHInvocation(server, nil, false, resolve)
+	invocation, err := PrepareSSHInvocationWithVault(server, nil, false, resolve, getVault, false)
 	if err != nil {
 		return "", err
 	}
@@ -166,7 +166,7 @@ func TestResolved(cfg *config.Config, server *model.Server, resolve ProfileResol
 	if err := EnsureSSHBinary(cfg.SSH.Binary); err != nil {
 		return false, err.Error()
 	}
-	invocation, err := PrepareSSHInvocation(server, nil, false, resolve)
+	invocation, err := PrepareSSHInvocationWithVault(server, nil, false, resolve, getVault, false)
 	if err != nil {
 		return false, err.Error()
 	}
@@ -225,7 +225,7 @@ func ConnectWithForwardsResolved(cfg *config.Config, server *model.Server, forwa
 	if err := EnsureSSHBinary(cfg.SSH.Binary); err != nil {
 		return err
 	}
-	invocation, err := PrepareSSHInvocation(server, forwards, forwardOnly, resolve)
+	invocation, err := PrepareSSHInvocationWithVault(server, forwards, forwardOnly, resolve, getVault, false)
 	if err != nil {
 		return err
 	}
