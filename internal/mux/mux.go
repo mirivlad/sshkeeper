@@ -173,7 +173,7 @@ func (m *Manager) List() ([]Session, error) {
 	var out string
 	var err error
 	for attempt := 0; attempt < 5; attempt++ {
-		out, err = m.run("list-sessions", "-F", "#{session_name}\t#{@sk_alias}\t#{@sk_profile}\t#{@sk_keep}\t#{pane_dead}\t#{pane_dead_status}\t#{session_created}\t#{@sk_exit_status}\tEND")
+		out, err = m.run("list-sessions", "-F", "#{session_name}|#{@sk_alias}|#{@sk_profile}|#{@sk_keep}|#{pane_dead}|#{pane_dead_status}|#{session_created}|#{@sk_exit_status}|END")
 		// The last pane may exit while tmux is accepting the list client.
 		if err == nil || (!strings.Contains(err.Error(), "server exited unexpectedly") && !strings.Contains(err.Error(), "lost server")) {
 			break
@@ -188,7 +188,9 @@ func (m *Manager) List() ([]Session, error) {
 	}
 	var result []Session
 	for _, line := range strings.Split(out, "\n") {
-		fields := strings.Split(line, "\t")
+		// tmux may sanitize control characters after a non-UTF8 client
+		// attaches. A printable separator is safe; aliases are base64.
+		fields := strings.Split(line, "|")
 		if len(fields) != 9 || !validID(fields[0]) {
 			continue
 		}

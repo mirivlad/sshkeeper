@@ -165,6 +165,8 @@ func TestManagedSessionsLifecycle(t *testing.T) {
 	}
 }
 func TestManagedAttachDetach(t *testing.T) {
+	t.Setenv("LANG", "C")
+	t.Setenv("LC_ALL", "C")
 	m := newTestManager(t)
 	id := launchFixture(t, m, "attach", "")
 	waitFor(t, func() bool {

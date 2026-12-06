@@ -77,18 +77,18 @@ Add-WindowsCapability -Online -Name OpenSSH.Client~~~~0.0.1.0
 
 ### Install from release
 
-The experimental release is v0.8.13-new-arc. It is not marked as the latest stable release.
+The experimental release is v0.8.14-new-arc. It is not marked as the latest stable release.
 
 Debian/Ubuntu (amd64):
 
 ```bash
-sudo apt install ./sshkeeper_0.8.13-new-arc-1_amd64.deb
+sudo apt install ./sshkeeper_0.8.14-new-arc-1_amd64.deb
 ```
 
 Fedora/RHEL-family (x86_64):
 
 ```bash
-sudo dnf install ./sshkeeper-0.8.13-new-arc-1.x86_64.rpm
+sudo dnf install ./sshkeeper-0.8.14-new-arc-1.x86_64.rpm
 ```
 
 `arm64`/`aarch64` packages are published alongside the x86_64 builds. Native
@@ -108,8 +108,8 @@ sshkeeper --version
 The traditional tar.gz archive remains available too:
 
 ```bash
-tar -xzf sshkeeper_v0.8.13-new-arc_linux_amd64.tar.gz
-sudo install -m 0755 sshkeeper_v0.8.13-new-arc_linux_amd64/sshkeeper /usr/local/bin/sshkeeper
+tar -xzf sshkeeper_v0.8.14-new-arc_linux_amd64.tar.gz
+sudo install -m 0755 sshkeeper_v0.8.14-new-arc_linux_amd64/sshkeeper /usr/local/bin/sshkeeper
 sshkeeper
 ```
 
