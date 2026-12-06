@@ -412,14 +412,14 @@ func (m *actionMenuModel) unavailableReason(action string) string {
 func newActionMenuModel(w, h int, availability ...bool) *actionMenuModel {
 	sessionsAvailable := len(availability) > 0 && availability[0]
 	items := []list.Item{
-		actionMenuItem{label: i18n.T("Connect", "Подключиться"), action: "connect", description: i18n.T("Open SSH in an embedded workspace tab.", "Открыть SSH во встроенной вкладке рабочего пространства.")},
+		actionMenuItem{label: i18n.T("Connect", "Подключиться"), action: "connect", description: i18n.T("Open SSH in the system terminal.", "Открыть SSH в системном терминале.")},
 	}
 	if sessionsAvailable {
 		items = append(items, actionMenuItem{label: i18n.T("Open persistent tmux session", "Открыть постоянную tmux-сессию"), action: "session_open", description: i18n.T("Open a Unix tmux-backed SSH session that can outlive sshkeeper.", "Открыть SSH-сессию tmux, которая может пережить сам sshkeeper.")})
 	}
 	items = append(items,
 		actionMenuItem{label: i18n.T("Port-forward rules", "Правила проброса портов"), action: "forwards", description: i18n.T("Add, edit, enable, or remove saved forwarding rules for this server; no process starts.", "Добавить, изменить, включить или удалить сохранённые правила; процесс не запускается.")},
-		actionMenuItem{label: i18n.T("Tunnel + Connect", "Туннель + подключение"), action: "tunnel_connect", description: i18n.T("Start enabled forwards in the background and open an embedded SSH tab.", "Запустить включённые пробросы в фоне и открыть встроенную SSH-вкладку.")},
+		actionMenuItem{label: i18n.T("Tunnel + Connect", "Туннель + подключение"), action: "tunnel_connect", description: i18n.T("Start enabled forwards in the background and open a system terminal.", "Запустить включённые пробросы в фоне и открыть системный терминал.")},
 		actionMenuItem{label: i18n.T("Connect with forwards (foreground)", "Подключиться с пробросом (активно)"), action: "tunnel", description: i18n.T("Open a traditional foreground SSH session with enabled forwarding rules.", "Открыть традиционную активную SSH-сессию с включёнными правилами проброса.")},
 		actionMenuItem{label: i18n.T("Start tunnel process (no shell)", "Запустить туннель без оболочки"), action: "tunnel_n", description: i18n.T("Run enabled forwarding rules in the foreground without a shell.", "Запустить включённые правила в активном процессе без оболочки.")},
 		actionMenuItem{label: i18n.T("Start background tunnel process", "Запустить фоновый туннель"), action: "tunnel_bg", description: i18n.T("Run enabled forwarding rules as a background SSH process.", "Запустить включённые правила в фоновом процессе SSH.")},
@@ -449,6 +449,9 @@ func newManageMenuModel(w, h int, availability ...bool) *actionMenuModel {
 		actionMenuItem{label: i18n.T("Vault: lock", "Заблокировать хранилище"), action: "vault_lock", description: i18n.T("Lock secrets for the current session.", "Заблокировать секреты текущей сессии.")},
 		actionMenuItem{label: i18n.T("Vault: change password", "Сменить пароль хранилища"), action: "vault_change_pw", description: i18n.T("Change the password protecting stored secrets.", "Изменить пароль защиты сохранённых секретов.")},
 	)
+	if OpenNativeSession != nil {
+		items = append([]list.Item{actionMenuItem{label: i18n.T("Add server", "Добавить сервер"), action: "add", description: i18n.T("Create a new server profile.", "Создать новый профиль сервера.")}, actionMenuItem{label: i18n.T("Create port forward", "Создать проброс порта"), action: "create_forward", description: i18n.T("Create a rule for the selected server.", "Создать правило для выбранного сервера.")}}, items...)
+	}
 	return newMenuModel(i18n.T("Manage", "Управление"), items, w, h)
 }
 
@@ -568,4 +571,45 @@ func (m *actionMenuModel) actionLines(capacity int) []string {
 		lines = append(lines, marker+label)
 	}
 	return lines
+}
+
+// clickAction uses exactly the same capacity and row range as View.
+func (m *actionMenuModel) clickAction(msg tea.MouseMsg) bool {
+	event := tea.MouseEvent(msg)
+	if event.Button == tea.MouseButtonWheelUp {
+		m.list.CursorUp()
+		return false
+	}
+	if event.Button == tea.MouseButtonWheelDown {
+		m.list.CursorDown()
+		return false
+	}
+	if event.Action != tea.MouseActionPress || event.Button != tea.MouseButtonLeft {
+		return false
+	}
+	width := max(1, m.width-1)
+	if classifyShellContent(width) == sizeWide && event.X >= width*48/100 {
+		return false
+	}
+	selected, _ := m.list.SelectedItem().(actionMenuItem)
+	notification := m.errorText
+	if notification == "" {
+		notification = m.unavailableReason(selected.action)
+	}
+	top := 3
+	if notification != "" {
+		top++
+	}
+	footer := renderHelp([]helpItem{{Key: "↑/↓", Action: i18n.T("move", "перемещение")}, {Key: "Enter", Action: i18n.T("select", "выбрать")}, {Key: "Ctrl+H", Action: i18n.T("help", "справка")}, {Key: "Esc", Action: i18n.T("back", "назад")}}, width)
+	capacity := max(1, m.height-top+1-displayLineCount(footer)-2)
+	if classifyShellContent(width) == sizeNarrow && selected.action != "" {
+		capacity = max(1, capacity-4)
+	}
+	start, end := visibleServerRange(len(m.list.Items()), m.list.Index(), capacity)
+	index := start + event.Y - top
+	if event.Y < top || index >= end {
+		return false
+	}
+	m.list.Select(index)
+	return true
 }

@@ -18,6 +18,9 @@ func (m *tuiModel) renderServerDashboard() string {
 		height = 40
 	}
 	sizeClass := classifyTerminal(width, height)
+	if OpenNativeSession != nil && sizeClass != sizeBelowFloor {
+		sizeClass = sizeWide
+	}
 	width = max(1, width-1)
 
 	header := m.renderDashboardHeader(width)
@@ -95,7 +98,11 @@ func (m *tuiModel) renderDashboardHeader(width int) string {
 	if badge := m.syncBadge(); badge != "" {
 		status = badge + mutedStyle.Render(" "+glyphs.dot+" ") + status
 	}
-	return renderAppHeader(width, i18n.T("Servers", "Серверы"), status) + "\n"
+	header := renderAppHeader(width, i18n.T("Servers", "Серверы"), status) + "\n"
+	if OpenNativeSession != nil {
+		header += fitLine(brandStyle.Render(nativeMenuLabel())+"  "+brandStyle.Render(nativeSearchLabel()), width) + "\n"
+	}
+	return header
 }
 
 // syncBadge shows sync state in the dashboard header once this device syncs:

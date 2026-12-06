@@ -89,6 +89,31 @@ func ConnectResolved(cfg *config.Config, server *model.Server, resolve ProfileRe
 	return runPrepared(cfg, args, server, getVault)
 }
 
+// ConnectNativeResolved hands the real terminal directly to OpenSSH.
+// Encrypted keys are loaded into a private agent instead of inserting a PTY
+// for the passphrase. Password authentication retains a byte-transparent PTY.
+func ConnectNativeResolved(cfg *config.Config, server *model.Server, resolve ProfileResolver, getVault VaultFunc) error {
+	if err := EnsureSSHBinary(cfg.SSH.Binary); err != nil {
+		return err
+	}
+	if server.AuthMethod == model.AuthKeyPassphrase && !SupportsPassphraseAgent() {
+		return ConnectResolved(cfg, server, resolve, getVault)
+	}
+	invocation, err := PrepareSSHInvocationWithVault(server, nil, false, resolve, getVault, server.AuthMethod == model.AuthKeyPassphrase)
+	if err != nil {
+		return err
+	}
+	defer invocation.Cleanup()
+	args := append([]string(nil), invocation.Args...)
+	if strings.TrimSpace(server.StartupCommand) != "" {
+		args = append(args, server.StartupCommand)
+	}
+	if server.AuthMethod == model.AuthPassword {
+		return runPrepared(cfg, args, server, getVault)
+	}
+	return runNativeSSH(cfg.SSH.Binary, args)
+}
+
 func Connect(cfg *config.Config, server *model.Server, getVault VaultFunc) error {
 	return ConnectResolved(cfg, server, nil, getVault)
 }

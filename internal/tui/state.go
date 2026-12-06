@@ -1,6 +1,9 @@
 package tui
 
-import workspacepkg "github.com/mirivlad/sshkeeper/internal/workspace"
+import (
+	"github.com/mirivlad/sshkeeper/internal/native"
+	workspacepkg "github.com/mirivlad/sshkeeper/internal/workspace"
+)
 
 // State is what the dashboard carries across a TUI restart. The caller leaves
 // the TUI to run ssh and starts a new program afterwards; restoring State puts
@@ -19,6 +22,7 @@ type State struct {
 	// the caller temporarily leaves and restarts the Bubble Tea program.
 	WorkspaceSessions []*workspacepkg.Session
 	WorkspaceActive   int
+	NativeSessions    []*native.Session
 }
 
 // State returns the dashboard state to restore after the next restart.
@@ -32,6 +36,7 @@ func (m *tuiModel) State() State {
 	}
 	state.WorkspaceSessions = append([]*workspacepkg.Session(nil), m.workspaceSessions...)
 	state.WorkspaceActive = m.workspaceActive
+	state.NativeSessions = append([]*native.Session(nil), m.nativeSessions...)
 	return state
 }
 
@@ -46,6 +51,7 @@ func (m *tuiModel) Restore(state State) {
 	m.rebuildServerRows(state.SelectedAlias)
 	m.workspaceSessions = append([]*workspacepkg.Session(nil), state.WorkspaceSessions...)
 	m.workspaceActive = state.WorkspaceActive
+	m.nativeSessions = append([]*native.Session(nil), state.NativeSessions...)
 	if m.workspaceActive < 0 || m.workspaceActive > len(m.workspaceSessions) {
 		m.workspaceActive = 0
 	}

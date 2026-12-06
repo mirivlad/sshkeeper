@@ -50,6 +50,25 @@ func (m *tuiModel) profileActions(server *model.Server) []profileAction {
 		label: i18n.T("Port-forward rules", "Правила проброса"),
 		hint:  i18n.T("add, edit, enable or disable forwards", "добавить, изменить, включить или выключить пробросы"),
 	})
+	if OpenNativeSession != nil {
+		actions[0].hint = i18n.T("open in system terminal", "открыть в системном терминале")
+		if enabled > 0 {
+			actions = append(actions, profileAction{id: "tunnel", label: i18n.T("Connect with forwards", "Подключить с пробросом")}, profileAction{id: "tunnel_n", label: i18n.T("Foreground tunnel only", "Туннель без оболочки")})
+		}
+		actions = append(actions,
+			profileAction{id: "test", label: i18n.T("Test connection", "Проверить соединение")},
+			profileAction{id: "edit", label: i18n.T("Edit profile", "Изменить профиль")},
+			profileAction{id: "route", label: i18n.T("SSH route", "SSH-маршрут")},
+			profileAction{id: "template", label: i18n.T("Run command template", "Выполнить шаблон")},
+		)
+		if m.sessionsAvailable {
+			actions = append(actions, profileAction{id: "session_open", label: i18n.T("Persistent tmux", "Постоянная tmux-сессия")})
+		}
+		actions = append(actions,
+			profileAction{id: "more", label: i18n.T("Tunnel / other actions…", "Туннели / другие действия…")},
+			profileAction{id: "delete", label: i18n.T("Delete profile", "Удалить профиль")},
+		)
+	}
 	return actions
 }
 
@@ -61,6 +80,15 @@ func (m *tuiModel) detailActionIndexAtLine(server *model.Server, width, line int
 		return -1
 	}
 	actions := m.profileActions(server)
+	if OpenNativeSession != nil {
+		start, end := m.nativeActionRange(server)
+		// First inner row is the Actions heading; then the scrollable actions.
+		index := start + line - 1
+		if line >= 1 && index < end {
+			return index
+		}
+		return -1
+	}
 	if len(actions) == 0 {
 		return -1
 	}
@@ -98,7 +126,17 @@ func (m *tuiModel) detailActionLines(server *model.Server, width int) []string {
 	}
 	m.clampDetailAction(server)
 	lines := []string{"", dashboardSection(i18n.T("Actions", "Действия"))}
-	for index, action := range actions {
+	start, end := 0, len(actions)
+	if OpenNativeSession != nil {
+		start, end = m.nativeActionRange(server)
+		heading := i18n.T("Actions", "Действия")
+		if end-start < len(actions) {
+			heading += fmt.Sprintf(" %d–%d/%d", start+1, end, len(actions))
+		}
+		lines = []string{dashboardSection(heading)}
+	}
+	for index := start; index < end; index++ {
+		action := actions[index]
 		marker := "  "
 		label := normalStyle.Render(action.label)
 		if m.dashboardFocus == 1 && index == m.detailAction {
@@ -156,7 +194,34 @@ func (m *tuiModel) updateDetailActions(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m *tuiModel) runDetailAction(server *model.Server, action profileAction) (tea.Model, tea.Cmd) {
+	if OpenNativeSession != nil && action.id != "tunnel-start" && action.id != "tunnel-stop" && action.id != "tunnel-connect" {
+		m.dashboardFocus = 0
+	}
 	switch action.id {
+	case "test":
+		return m, m.testServersCmd([]*model.Server{server})
+	case "edit", "route":
+		m.form = newEditFormModel(server, m.width, m.height)
+		m.form.setRouteProfiles(m.servers)
+		if action.id == "route" {
+			m.form.focusIdx = 7
+			m.form.updateFocus()
+		}
+		m.screen = screenForm
+		return m, nil
+	case "template":
+		return m.openTemplatePicker()
+	case "delete":
+		m.confirmServerDelete(server)
+		return m, nil
+	case "tunnel", "tunnel_n":
+		m.result = &TUIResult{Server: server, Servers: []*model.Server{server}, Action: action.id}
+		return m, tea.Quit
+	case "more":
+		return m.openServerActions(server, screenList, nil)
+	case "session_open":
+		m.result = &TUIResult{Server: server, Action: "session_open"}
+		return m, tea.Quit
 	case "connect":
 		return m, func() tea.Msg { return connectRequestMsg{server: server} }
 	case "tunnel-connect":

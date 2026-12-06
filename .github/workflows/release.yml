@@ -61,6 +61,10 @@ jobs:
             set -- --generate-notes
           fi
 
+          case "$VERSION" in
+            *-new-arc) set -- "$@" --prerelease --latest=false ;;
+          esac
+
           PKG_VERSION="${VERSION#v}"
           gh release create "$VERSION" \
             --title "sshkeeper $VERSION" \

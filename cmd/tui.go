@@ -15,7 +15,6 @@ import (
 	"github.com/mirivlad/sshkeeper/internal/tui"
 	tunnelpkg "github.com/mirivlad/sshkeeper/internal/tunnel"
 	"github.com/mirivlad/sshkeeper/internal/vault"
-	workspacepkg "github.com/mirivlad/sshkeeper/internal/workspace"
 )
 
 func runTUI() error {
@@ -174,17 +173,8 @@ func runTUI() error {
 	tui.DeleteForward = func(forwardID int64) error {
 		return appDB.DeleteForward(forwardID)
 	}
-	tui.OpenWorkspaceSession = func(alias string, width, height int) (*workspacepkg.Session, error) {
-		server, err := appDB.GetServer(alias)
-		if err != nil {
-			return nil, fmt.Errorf("%s", trf("server not found: %s", "сервер не найден: %s", alias))
-		}
-		proc, err := ssh.StartInteractiveResolved(cfg, server, dbProfileResolver, serverVaultFunc(server), width, height)
-		if err != nil {
-			return nil, err
-		}
-		return workspacepkg.New(server.Alias, proc, width, height), nil
-	}
+	tui.OpenNativeSession = openNativeSession
+
 	tui.StopBackgroundTunnels = func(alias string) error {
 		if err := tunnelpkg.Reload(); err != nil {
 			return err
@@ -299,7 +289,7 @@ func runTUI() error {
 			fmt.Println(tui.HandoffLine(fresh))
 
 			started := time.Now()
-			connectErr := ssh.ConnectResolved(cfg, fresh, dbProfileResolver, serverVaultFunc(fresh))
+			connectErr := ssh.ConnectNativeResolved(cfg, fresh, dbProfileResolver, serverVaultFunc(fresh))
 			appDB.UpdateLastConnected(server.Alias)
 
 			if connectErr != nil {

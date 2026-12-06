@@ -222,6 +222,11 @@ func (m *tuiModel) workspaceWatchCmds() []tea.Cmd {
 
 func (m *tuiModel) workspaceSessionCount(alias string) int {
 	count := 0
+	for _, s := range m.nativeSessions {
+		if s.Alias == alias {
+			count++
+		}
+	}
 	for _, session := range m.workspaceSessions {
 		if session == nil || session.Alias() != alias {
 			continue
@@ -247,6 +252,9 @@ func (m *tuiModel) workspaceIndexByAlias(alias string) int {
 }
 
 func (m *tuiModel) openWorkspaceSession(serverAlias string) (tea.Model, tea.Cmd) {
+	if OpenNativeSession != nil {
+		return m.openNativeSession(serverAlias)
+	}
 	if index := m.workspaceIndexByAlias(serverAlias); index >= 0 {
 		m.workspaceActive = index + 1
 		if session := m.activeWorkspaceSession(); session != nil {
@@ -877,6 +885,30 @@ func (m *tuiModel) updateDashboardMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 	}
+	if OpenNativeSession != nil {
+		if event.Y == 2 && event.Action == tea.MouseActionPress && event.Button == tea.MouseButtonLeft {
+			if event.X < lineWidth(nativeMenuLabel()) {
+				m.openManageMenu("add")
+				return m, nil
+			}
+			start := lineWidth(nativeMenuLabel()) + 2
+			if event.X >= start && event.X < start+lineWidth(nativeSearchLabel()) {
+				return m.startFilter()
+			}
+		}
+		if m.dashboardHasSidebar() && event.X > max(1, m.width-1)*62/100 && event.Y >= m.dashboardBodyTop(max(1, m.width-1)) && event.IsWheel() {
+			if server := m.selectedServer(); server != nil {
+				m.dashboardFocus = 1
+				if event.Button == tea.MouseButtonWheelUp {
+					m.detailAction--
+				} else if event.Button == tea.MouseButtonWheelDown {
+					m.detailAction++
+				}
+				m.clampDetailAction(server)
+			}
+			return m, nil
+		}
+	}
 	switch event.Button {
 	case tea.MouseButtonWheelUp:
 		m.moveCursor(-1)
@@ -888,7 +920,7 @@ func (m *tuiModel) updateDashboardMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	if event.Action != tea.MouseActionPress || event.Button != tea.MouseButtonLeft {
 		return m, nil
 	}
-	if classifyTerminal(m.width, m.height) == sizeWide {
+	if m.dashboardHasSidebar() {
 		contentWidth := max(1, m.width-1)
 		leftWidth := contentWidth * 62 / 100
 		rightWidth := contentWidth - leftWidth - 1
@@ -898,7 +930,9 @@ func (m *tuiModel) updateDashboardMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 			m.dashboardFocus = 1
-			m.detailAction = 0
+			if OpenNativeSession == nil {
+				m.detailAction = 0
+			}
 
 			// The right panel starts at dashboardBodyTop; its first inner row is
 			// one line below the panel title. Clicking an action executes it
@@ -945,6 +979,8 @@ func (m *tuiModel) updateDashboardMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	index := start + (event.Y - rowY)
 	if index >= start && index < end {
 		m.cursor = index
+		m.dashboardFocus = 0
+		m.detailAction = 0
 	}
 	return m, nil
 }

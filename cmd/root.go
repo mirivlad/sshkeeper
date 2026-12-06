@@ -39,6 +39,13 @@ to launch SSH sessions using the system OpenSSH client.`, `sshkeeper — кон�
 }
 
 func Execute() {
+	if len(os.Args) == 3 && os.Args[1] == "__native-session" {
+		if err := runNativeChild(os.Args[2]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if language, err := config.ReadLanguage(); err == nil {
 		_ = i18n.SetPreference(language)
 	} else {

@@ -69,7 +69,7 @@ func (m *tuiModel) serverDetailLines(server *model.Server, width int) []string {
 		case embedded == 0:
 			value = i18n.Tf("%d open in tmux", "открыто в tmux: %d", tmuxCount)
 		case tmuxCount == 0:
-			value = i18n.Tf("%d workspace tab(s)", "вкладок: %d", embedded)
+			value = i18n.Tf("%d terminal session(s)", "сессий терминала: %d", embedded)
 		default:
 			value = i18n.Tf("%d workspace · %d in tmux", "вкладок: %d · в tmux: %d", embedded, tmuxCount)
 		}
@@ -86,7 +86,12 @@ func (m *tuiModel) serverDetailLines(server *model.Server, width int) []string {
 			lines = append(lines, forwardLine(fwd))
 		}
 	}
-	lines = append(lines, m.detailActionLines(server, width-2)...)
+	if OpenNativeSession != nil {
+		actions := m.detailActionLines(server, width-2)
+		lines = append(append(actions, ""), lines...)
+	} else {
+		lines = append(lines, m.detailActionLines(server, width-2)...)
+	}
 	if notes := strings.TrimSpace(server.Notes); notes != "" {
 		lines = append(lines, "", dashboardSection(i18n.T("Notes", "Заметки")))
 		for _, line := range wrapCells(notes, max(1, width-2)) {

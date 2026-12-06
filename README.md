@@ -29,7 +29,7 @@ port forwarding management.
 - **Routes / ProxyJump** — ordered bastion chains with stable references to sshkeeper profiles; profile renames do not break routes.
 - **Port forwarding** — named local/remote/SOCKS forwards with type selector, validation, and OpenSSH preview.
 - **Tunnel management** — start/stop/list background tunnels, PID tracking, runtime state.
-- **Session workspace** — embedded SSH tabs stay alive while you switch between servers, tunnels, and the dashboard; PTY on Unix and ConPTY on Windows.
+- **Native terminal sessions (new-arc)** — use the system terminal for SSH; keep the management dashboard separate.
 - **Persistent tmux sessions** — optional Unix-only sessions can outlive the sshkeeper process itself.
 - **Tunnel vs Forward** — clear separation: forward = saved rule, tunnel = running SSH process.
 - First-class groups, multi-select tags, command templates, search by metadata/routes/forward ports, and OpenSSH config generation.
@@ -55,15 +55,15 @@ Or use the build scripts:
 ./release.sh        # Build release archives to dist/
 ```
 
-Requirements: Go 1.25+ and system OpenSSH. The embedded Session Workspace needs no external multiplexer. `tmux` is optional on Linux/macOS for sessions that should survive sshkeeper itself.
+Requirements: Go 1.25+ and system OpenSSH. The native terminal path needs no external multiplexer. `tmux` is optional on Linux/macOS for sessions that should survive sshkeeper itself.
 
 Platform status:
 
 | Platform | Status | Notes |
 |----------|--------|-------|
-| Linux | Primary release target | `amd64`/`arm64` tarballs plus native `.deb` and `.rpm` packages. Embedded workspace sessions use a PTY; native packages recommend (but do not require) `tmux` for extra persistent sessions. |
-| macOS | Primary release target | `darwin/amd64` and `darwin/arm64` release tarballs are available. Requires system `ssh`; embedded workspace sessions use a PTY. Optional `tmux` adds sessions that survive sshkeeper. |
-| Windows | Experimental | Requires Windows 10 1809+ and OpenSSH Client as `ssh.exe` in `PATH`. Runs from Explorer or any console. The embedded Session Workspace uses ConPTY, including password/key-passphrase prompts. Optional persistent tmux sessions remain Unix-only. |
+| Linux | Primary release target | `amd64`/`arm64` tarballs plus native `.deb` and `.rpm` packages. Native terminal sessions use the system terminal; native packages recommend (but do not require) `tmux` for extra persistent sessions. |
+| macOS | Primary release target | `darwin/amd64` and `darwin/arm64` release tarballs are available. Requires system `ssh`; Terminal.app launcher is experimental. Optional `tmux` adds sessions that survive sshkeeper. |
+| Windows | Experimental | Requires Windows 10 1809+ and OpenSSH Client as `ssh.exe` in `PATH`. Runs from Explorer or any console. This prototype uses the current console for foreground SSH. Optional persistent tmux sessions remain Unix-only. |
 
 On Windows, install OpenSSH Client via Windows Optional Features or PowerShell:
 
@@ -77,19 +77,18 @@ Add-WindowsCapability -Online -Name OpenSSH.Client~~~~0.0.1.0
 
 ### Install from release
 
-The packages below are v0.8.0. This release adds the embedded Session Workspace
-while retaining encrypted synchronization and the v0.6+ dashboard.
+The experimental release is v0.8.12-new-arc. It is not marked as the latest stable release.
 
 Debian/Ubuntu (amd64):
 
 ```bash
-sudo apt install ./sshkeeper_0.8.0-1_amd64.deb
+sudo apt install ./sshkeeper_0.8.12-new-arc-1_amd64.deb
 ```
 
 Fedora/RHEL-family (x86_64):
 
 ```bash
-sudo dnf install ./sshkeeper-0.8.0-1.x86_64.rpm
+sudo dnf install ./sshkeeper-0.8.12-new-arc-1.x86_64.rpm
 ```
 
 `arm64`/`aarch64` packages are published alongside the x86_64 builds. Native
@@ -109,8 +108,8 @@ sshkeeper --version
 The traditional tar.gz archive remains available too:
 
 ```bash
-tar -xzf sshkeeper_v0.7.0_linux_amd64.tar.gz
-sudo install -m 0755 sshkeeper_v0.7.0_linux_amd64/sshkeeper /usr/local/bin/sshkeeper
+tar -xzf sshkeeper_v0.8.12-new-arc_linux_amd64.tar.gz
+sudo install -m 0755 sshkeeper_v0.8.12-new-arc_linux_amd64/sshkeeper /usr/local/bin/sshkeeper
 sshkeeper
 ```
 
@@ -262,64 +261,39 @@ In add/edit forms:
 | Enter | Move to action / activate |
 | Esc | Back |
 
-## Session Workspace
+## Native terminal architecture (experimental new-arc branch)
 
-Normal **Connect** now opens SSH inside an sshkeeper workspace tab instead of
-handing the whole console to one `ssh.exe` process. Sessions keep running while
-you return to the server dashboard or switch to another SSH tab.
+The dashboard is a manager, not an SSH terminal emulator. **Connect** opens a
+real system-terminal session. Use the terminal's own tabs/windows, selection,
+clipboard, right-click menu, scrollback and keyboard shortcuts. SSHKeeper does
+not decode and redraw SSH output. The right sidebar in the dashboard contains
+actions for the selected profile; the separate **Menu** contains creation and
+global management actions.
 
-- SSHKeeper owns only the explicit tab shortcuts: `Alt+0` opens **Servers**,
-  `Alt+1`…`Alt+9` selects SSH tabs, `Alt+Left` / `Alt+Right` cycles tabs,
-  and `Alt+W` closes the active SSH tab **and its session**.
-- **Default scrollback mouse mode:** SSHKeeper handles the wheel, drag-to-select
-  (with automatic scrolling at the edges), and double/triple-click selection.
-  Selection updates PRIMARY where supported, but never overwrites CLIPBOARD.
-  Click the visible **[Copy]** action or press `Alt+C` to copy to CLIPBOARD.
-  Middle-click pastes PRIMARY. When a remote program requests mouse reporting
-  (e.g. Midnight Commander or Vim), clicks, dragging and wheel events go to
-  that program instead. Use Shift+drag for local selection or Alt+M for native
-  terminal selection. Normal scrollback behavior resumes when reporting ends.
-- F1–F20 are forwarded to the remote PTY; F10 exits Midnight Commander normally.
-- Press `Alt+M` to toggle **native terminal selection mode**, where drag and
-  `Ctrl+Shift+C` belong to the enclosing terminal (e.g. XFCE Terminal).
-  In native mode the mouse wheel can navigate shell command history instead
-  of internal scrollback; press `Alt+M` again to restore wheel scrolling.
-  Native terminal selection and SSHKeeper mouse-scroll cannot own the mouse
-  simultaneously.
-- `Ctrl+Shift+V` / `Shift+Insert` (when bound by your terminal) paste into
-  the SSH tab using bracketed paste. Ctrl+C, Ctrl+PgUp/Ctrl+PgDn and unrelated
-  Alt shortcuts are passed to the remote PTY.
-- The embedded emulator keeps remote output history. In scrollback mouse mode
-  the wheel and `PgUp` / `PgDn` browse that history; dragging to a viewport
-  edge automatically scrolls while extending the selection. Full-screen
-  alternate-screen programs (`vim`, `nano`, `less`) retain their own PageUp/
-  PageDown behavior and do not generate normal shell scrollback.
-  In native selection mode `PgUp` / `PgDn` remain available for shell history.
-  Use the Alt tab shortcuts if the outer terminal owns mouse selection.
-- Remote applications that request mouse tracking (such as mouse-enabled vim)
-  do not yet receive forwarded mouse reports through the embedded emulator.
-  They remain fully usable with the keyboard; their mouse forwarding requires
-  a separate terminal-mode bridge.
-- A clean remote `exit` (exit status 0) automatically closes its SSH tab.
-  Unsuccessful connections keep their output and error visible until explicitly closed.
-- The embedded terminal renders the remote cursor position, so editors such as `nano` and `vim` have a visible cursor.
-- On a wide dashboard, `Tab` moves focus to the selected profile's **Actions**
-  panel. From there you can connect, **Tunnel + Connect**, start/stop the
-  background tunnel, or open the full port-forward editor.
-- Mouse input is enabled for sshkeeper itself: wheel navigation, clickable
-  server rows, right-panel actions, and workspace tabs work in terminals that
-  expose mouse events, including native Windows consoles supported by Bubble Tea.
-- Quitting sshkeeper with live workspace tabs asks for confirmation.
+- Linux: XFCE Terminal, GNOME Terminal and Konsole request a native tab;
+  Kitty requires its remote-control socket. XTerm, Zutty, Alacritty and the
+  system x-terminal-emulator fallback open native windows. The terminal chooses
+  the target window; an existing tab is not forcibly embedded in the dashboard.
+- macOS Terminal.app opens a native window using AppleScript (may require
+  automation permission).
+- With no supported graphical launcher (including Windows in this prototype),
+  the dashboard hands the current terminal to SSH and resumes on exit. This
+  fallback supports a single foreground session, not native multi-tab launching.
+- Set SSHKEEPER_TERMINAL to a supported launcher name, or current to force
+  direct handoff. No new clipboard or mouse-mode shortcuts are necessary.
+- Native sessions run independently; returning to the dashboard or stopping a
+  background tunnel does not close their terminal. The running count is tracked
+  while the dashboard process is alive.
+- The unlocked dashboard sends only the selected profile, route and necessary
+  SSH secrets through an owner-only one-use Unix socket. No master password,
+  plaintext credential file, credential argument or credential environment
+  variable is used. Key/passphrase profiles use OpenSSH directly; password
+  authentication retains a byte-transparent PTY for automatic prompt handling.
+- Existing profiles, vault, sync, forwards, tunnels and optional tmux sessions
+  use the same storage and command implementations.
 
-Workspace terminal emulation is provided by `charmbracelet/x/vt`. Unix uses a
-PTY and Windows uses ConPTY, so programs such as shells, `vim`, `htop`, and
-other full-screen terminal applications can remain alive while another
-sshkeeper tab is selected.
-
-Background tunnels are independent runtime objects. **Tunnel + Connect** starts
-the enabled forwards as a detached tunnel and then opens an SSH workspace tab.
-Returning to **Servers** lets you stop the tunnel without closing the SSH
-session. Stale tunnel records from dead processes are removed automatically.
+This is a pre-release experiment. Native window/tab placement is delegated to
+the terminal; there is no SSHKeeper sidebar over an active terminal session.
 
 ### Persistent sessions (optional tmux)
 
@@ -334,7 +308,7 @@ use case: SSH sessions that should survive the sshkeeper process itself.
 - Password/key-passphrase sessions unlock the vault inside their tmux window;
   secrets are never placed in command-line arguments or environment variables.
 
-`tmux` is optional. Native Windows uses the embedded ConPTY workspace; the
+`tmux` is optional. Windows uses direct foreground SSH; the
 persistent tmux backend is available through the Linux build in WSL if desired.
 
 ## Routes, Tunnels, and Port Forwards

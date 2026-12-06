@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -26,14 +27,43 @@ func ConnectWithPassword(sshBinary string, args []string, password string) error
 		Setctty: true,
 	}
 
-	ptmx, err := pty.Start(cmd)
+	width, height, _ := term.GetSize(int(os.Stdin.Fd()))
+	if width < 1 {
+		width = 80
+	}
+	if height < 1 {
+		height = 24
+	}
+	ptmx, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: uint16(width), Rows: uint16(height)})
 	if err != nil {
 		return fmt.Errorf("start ssh with pty: %w", err)
 	}
 	defer ptmx.Close()
+	resize := make(chan os.Signal, 1)
+	stopResize := make(chan struct{})
+	signal.Notify(resize, syscall.SIGWINCH, syscall.SIGHUP, syscall.SIGTERM)
+	defer signal.Stop(resize)
+	defer close(stopResize)
+	go func() {
+		for {
+			select {
+			case <-stopResize:
+				return
+			case sig := <-resize:
+				if sig == syscall.SIGWINCH {
+					_ = pty.InheritSize(os.Stdin, ptmx)
+				} else {
+					_ = cmd.Process.Kill()
+					return
+				}
+			}
+		}
+	}()
 
 	oldState, err := term.MakeRaw(int(os.Stdin.Fd()))
 	if err != nil {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
 		return fmt.Errorf("set raw terminal: %w", err)
 	}
 
@@ -80,10 +110,18 @@ func ConnectWithPassword(sshBinary string, args []string, password string) error
 	stopInput, waitInput, restoreInput, err := forwardInputToPTY(ptmx)
 	if err != nil {
 		term.Restore(int(os.Stdin.Fd()), oldState)
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
 		return err
 	}
 
 	err = cmd.Wait()
+	// Drain final remote output before restoring the outer terminal.
+	select {
+	case <-done:
+	case <-time.After(150 * time.Millisecond):
+		_ = ptmx.Close()
+	}
 	close(stopInput)
 	waitInput()
 

@@ -10,6 +10,7 @@ import (
 	"github.com/charmbracelet/bubbletea"
 	"github.com/mirivlad/sshkeeper/internal/i18n"
 	"github.com/mirivlad/sshkeeper/internal/model"
+	"github.com/mirivlad/sshkeeper/internal/native"
 	sessionpkg "github.com/mirivlad/sshkeeper/internal/session"
 	"github.com/mirivlad/sshkeeper/internal/tunnel"
 	workspacepkg "github.com/mirivlad/sshkeeper/internal/workspace"
@@ -222,6 +223,7 @@ var (
 	DeleteForward              func(forwardID int64) error
 	StartBackgroundTunnel      func(alias string) (*model.TunnelState, error)
 	StopBackgroundTunnels      func(alias string) error
+	OpenNativeSession          func(alias string) (*native.Session, error)
 	OpenWorkspaceSession       func(alias string, width, height int) (*workspacepkg.Session, error)
 	ImportServers              func() (int, error)
 	LockVault                  func() error
@@ -313,6 +315,8 @@ type tuiModel struct {
 	syncGeneration       int
 	seenChanges          int64
 	runtime              runtimeStatus
+	nativeSessions       []*native.Session
+	nativeOpening        map[string]bool
 	workspaceSessions    []*workspacepkg.Session
 	workspaceActive      int  // 0 = dashboard, 1..n = embedded SSH session
 	workspaceNativeMouse bool // Alt+M: native selection vs in-app scrollback mouse
@@ -446,6 +450,9 @@ func (m *tuiModel) Init() tea.Cmd {
 		cmds = append(cmds, m.expireNoticeCmd())
 	}
 	cmds = append(cmds, m.workspaceWatchCmds()...)
+	for _, session := range m.nativeSessions {
+		cmds = append(cmds, nativeWatchCmd(session))
+	}
 	// Only native-selection mode hands the mouse entirely to the outer terminal.
 	// The dashboard and SSH scrollback mode keep reporting enabled.
 	if m.workspaceActive > 0 && m.workspaceNativeMouse {
@@ -554,7 +561,7 @@ func (m *tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.templateList.SetSize(msg.Width, managerListHeight(msg.Height))
 		m.tagList.SetSize(msg.Width, managerListHeight(msg.Height))
 		m.groupList.SetSize(msg.Width, managerListHeight(msg.Height))
-		if classifyTerminal(msg.Width, msg.Height) != sizeWide && m.dashboardFocus == 1 {
+		if !m.dashboardHasSidebar() && m.dashboardFocus == 1 {
 			m.dashboardFocus = 0
 		}
 		if session := m.activeWorkspaceSession(); session != nil {
@@ -587,6 +594,33 @@ func (m *tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case runtimeTickMsg:
 		return m, tea.Batch(m.loadRuntimeCmd(), runtimeTickCmd())
 
+	case nativeOpenedMsg:
+		delete(m.nativeOpening, msg.alias)
+		if msg.fallback {
+			if server := m.selectedServerByAlias(msg.alias); server != nil {
+				m.result = &TUIResult{Server: server, Action: "connect"}
+				return m, tea.Quit
+			}
+		}
+		if msg.err != nil {
+			m.success = ""
+			m.err = msg.err
+			return m, nil
+		}
+		if msg.session != nil {
+			m.nativeSessions = append(m.nativeSessions, msg.session)
+			m.success = i18n.Tf("Opened native terminal: %s", "Открыт системный терминал: %s", msg.alias)
+			return m, nativeWatchCmd(msg.session)
+		}
+		return m, nil
+	case nativeClosedMsg:
+		for i, s := range m.nativeSessions {
+			if s.ID == msg.id {
+				m.nativeSessions = append(m.nativeSessions[:i], m.nativeSessions[i+1:]...)
+				break
+			}
+		}
+		return m, nil
 	case workspaceOpenedMsg:
 		return m, m.handleWorkspaceOpened(msg)
 
@@ -693,7 +727,7 @@ func (m *tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case connectRequestMsg:
-		if msg.server != nil && OpenWorkspaceSession != nil {
+		if msg.server != nil && (OpenNativeSession != nil || OpenWorkspaceSession != nil) {
 			return m.openWorkspaceSession(msg.server.Alias)
 		}
 		m.result = &TUIResult{
@@ -992,6 +1026,20 @@ func (m *tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.MouseMsg:
+		if OpenNativeSession != nil {
+			switch m.screen {
+			case screenManageMenu:
+				if m.manageMenu != nil && m.manageMenu.clickAction(msg) {
+					return m.updateManageMenu(tea.KeyMsg{Type: tea.KeyEnter})
+				}
+				return m, nil
+			case screenActionMenu:
+				if m.actionMenu != nil && m.actionMenu.clickAction(msg) {
+					return m.updateActionMenu(tea.KeyMsg{Type: tea.KeyEnter})
+				}
+				return m, nil
+			}
+		}
 		if m.workspaceActive > 0 {
 			if m.workspaceNativeMouse {
 				// The outer terminal owns native text selection in this mode.
@@ -1113,7 +1161,7 @@ func (m *tuiModel) updateList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 
 	case tea.KeyTab:
-		if classifyTerminal(m.width, m.height) == sizeWide && m.selectedServer() != nil {
+		if m.dashboardHasSidebar() && m.selectedServer() != nil {
 			m.dashboardFocus = 1
 			m.detailAction = 0
 		}
@@ -2124,6 +2172,22 @@ func (m *tuiModel) updateManageMenu(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.managerParent = screenManageMenu
 	}
 	switch *action {
+	case "create_forward":
+		server := m.selectedServer()
+		if server == nil {
+			m.screen = screenList
+			m.err = fmt.Errorf("%s", i18n.T("Select a server first", "Сначала выберите сервер"))
+			return m, nil
+		}
+		m.forwardScreen = newForwardScreenModel(server.ID, server.Alias, m.width, m.height)
+		m.forwardForm = newForwardFormModel(server.ID, m.width, m.height)
+		m.screen = screenForwardForm
+		return m, nil
+	case "add":
+		m.form = newFormModel(m.width, m.height)
+		m.form.setRouteProfiles(m.servers)
+		m.screen = screenForm
+		return m, nil
 	case "groups":
 		m.screen = screenGroups
 		return m, m.loadGroupsCmd()
@@ -3112,6 +3176,9 @@ func (m *tuiModel) renderListHelp(selectedCount int, hasBackgroundResult bool) s
 }
 
 func (m *tuiModel) listHelpItems(selectedCount int, hasBackgroundResult bool) []helpItem {
+	if OpenNativeSession != nil && m.screen != screenSearch {
+		return []helpItem{{Key: "Tab", Action: i18n.T("sidebar", "сайдбар")}, {Key: "↑/↓", Action: i18n.T("navigate", "навигация")}, {Key: "Enter", Action: i18n.T("open", "открыть")}, {Key: "?", Action: i18n.T("help", "справка")}, {Key: "q", Action: i18n.T("quit", "выход")}}
+	}
 	if len(m.servers) == 0 {
 		return []helpItem{
 			{Key: "i", Action: i18n.T("import ~/.ssh/config", "импорт ~/.ssh/config")},
