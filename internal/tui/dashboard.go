@@ -18,7 +18,7 @@ func (m *tuiModel) renderServerDashboard() string {
 		height = 40
 	}
 	sizeClass := classifyTerminal(width, height)
-	if OpenNativeSession != nil && sizeClass != sizeBelowFloor {
+	if modernSidebar() && sizeClass != sizeBelowFloor {
 		sizeClass = sizeWide
 	}
 	width = max(1, width-1)
@@ -99,8 +99,12 @@ func (m *tuiModel) renderDashboardHeader(width int) string {
 		status = badge + mutedStyle.Render(" "+glyphs.dot+" ") + status
 	}
 	header := renderAppHeader(width, i18n.T("Servers", "Серверы"), status) + "\n"
-	if OpenNativeSession != nil {
-		header += fitLine(brandStyle.Render(nativeMenuLabel())+"  "+brandStyle.Render(nativeSearchLabel()), width) + "\n"
+	if modernSidebar() {
+		line := brandStyle.Render(nativeMenuLabel()) + "  " + brandStyle.Render(nativeSearchLabel())
+		if managedMode() {
+			line += "  " + brandStyle.Render(managedSessionsLabel()) + fmt.Sprintf(" (%d)", len(m.runtime.managed))
+		}
+		header += fitLine(line, width) + "\n"
 	}
 	return header
 }

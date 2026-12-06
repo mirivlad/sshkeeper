@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"github.com/mirivlad/sshkeeper/internal/mux"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -20,8 +21,10 @@ const maxParallelTests = 6
 // runtimeStatus counts live tunnel processes and tmux session windows per
 // profile alias.
 type runtimeStatus struct {
-	tunnels  map[string]int
-	sessions map[string]int
+	tunnels    map[string]int
+	sessions   map[string]int
+	managed    []mux.Session
+	managedErr error
 }
 
 type runtimeLoadedMsg struct {
@@ -62,7 +65,11 @@ var loadRuntimeStatus = func(sessions bool) runtimeStatus {
 func (m *tuiModel) loadRuntimeCmd() tea.Cmd {
 	sessions := m.sessionsAvailable
 	return func() tea.Msg {
-		return runtimeLoadedMsg{status: loadRuntimeStatus(sessions)}
+		status := loadRuntimeStatus(sessions)
+		if ManagedSessions != nil {
+			status.managed, status.managedErr = ManagedSessions()
+		}
+		return runtimeLoadedMsg{status: status}
 	}
 }
 

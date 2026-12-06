@@ -29,8 +29,8 @@ port forwarding management.
 - **Routes / ProxyJump** — ordered bastion chains with stable references to sshkeeper profiles; profile renames do not break routes.
 - **Port forwarding** — named local/remote/SOCKS forwards with type selector, validation, and OpenSSH preview.
 - **Tunnel management** — start/stop/list background tunnels, PID tracking, runtime state.
-- **Native terminal sessions (new-arc)** — use the system terminal for SSH; keep the management dashboard separate.
-- **Persistent tmux sessions** — optional Unix-only sessions can outlive the sshkeeper process itself.
+- **Managed SSH sessions (new-arc)** — isolated tmux terminal engine, per-session retention, and a clickable TUI sidebar.
+- **Keep on exit** — preserve selected SSH sessions without keeping the manager open.
 - **Tunnel vs Forward** — clear separation: forward = saved rule, tunnel = running SSH process.
 - First-class groups, multi-select tags, command templates, search by metadata/routes/forward ports, and OpenSSH config generation.
 - Import from `~/.ssh/config` and simple tab-separated export.
@@ -55,14 +55,14 @@ Or use the build scripts:
 ./release.sh        # Build release archives to dist/
 ```
 
-Requirements: Go 1.25+ and system OpenSSH. The native terminal path needs no external multiplexer. `tmux` is optional on Linux/macOS for sessions that should survive sshkeeper itself.
+Requirements: Go 1.25+ and system OpenSSH. Managed multi-session TUI requires tmux 3.3+ on Linux/macOS; direct SSH fallback requires no multiplexer.
 
 Platform status:
 
 | Platform | Status | Notes |
 |----------|--------|-------|
-| Linux | Primary release target | `amd64`/`arm64` tarballs plus native `.deb` and `.rpm` packages. Native terminal sessions use the system terminal; native packages recommend (but do not require) `tmux` for extra persistent sessions. |
-| macOS | Primary release target | `darwin/amd64` and `darwin/arm64` release tarballs are available. Requires system `ssh`; Terminal.app launcher is experimental. Optional `tmux` adds sessions that survive sshkeeper. |
+| Linux | Primary release target | `amd64`/`arm64` tarballs plus native `.deb` and `.rpm` packages. Native packages depend on tmux 3.3+ for managed sessions. |
+| macOS | Primary release target | `darwin/amd64` and `darwin/arm64` release tarballs are available. Requires system `ssh`; Install tmux 3.3+ for managed sessions. |
 | Windows | Experimental | Requires Windows 10 1809+ and OpenSSH Client as `ssh.exe` in `PATH`. Runs from Explorer or any console. This prototype uses the current console for foreground SSH. Optional persistent tmux sessions remain Unix-only. |
 
 On Windows, install OpenSSH Client via Windows Optional Features or PowerShell:
@@ -77,18 +77,18 @@ Add-WindowsCapability -Online -Name OpenSSH.Client~~~~0.0.1.0
 
 ### Install from release
 
-The experimental release is v0.8.12-new-arc. It is not marked as the latest stable release.
+The experimental release is v0.8.13-new-arc. It is not marked as the latest stable release.
 
 Debian/Ubuntu (amd64):
 
 ```bash
-sudo apt install ./sshkeeper_0.8.12-new-arc-1_amd64.deb
+sudo apt install ./sshkeeper_0.8.13-new-arc-1_amd64.deb
 ```
 
 Fedora/RHEL-family (x86_64):
 
 ```bash
-sudo dnf install ./sshkeeper-0.8.12-new-arc-1.x86_64.rpm
+sudo dnf install ./sshkeeper-0.8.13-new-arc-1.x86_64.rpm
 ```
 
 `arm64`/`aarch64` packages are published alongside the x86_64 builds. Native
@@ -108,8 +108,8 @@ sshkeeper --version
 The traditional tar.gz archive remains available too:
 
 ```bash
-tar -xzf sshkeeper_v0.8.12-new-arc_linux_amd64.tar.gz
-sudo install -m 0755 sshkeeper_v0.8.12-new-arc_linux_amd64/sshkeeper /usr/local/bin/sshkeeper
+tar -xzf sshkeeper_v0.8.13-new-arc_linux_amd64.tar.gz
+sudo install -m 0755 sshkeeper_v0.8.13-new-arc_linux_amd64/sshkeeper /usr/local/bin/sshkeeper
 sshkeeper
 ```
 
@@ -261,55 +261,38 @@ In add/edit forms:
 | Enter | Move to action / activate |
 | Esc | Back |
 
-## Native terminal architecture (experimental new-arc branch)
+## Managed SSH sessions (experimental new-arc branch)
 
-The dashboard is a manager, not an SSH terminal emulator. **Connect** opens a
-real system-terminal session. Use the terminal's own tabs/windows, selection,
-clipboard, right-click menu, scrollback and keyboard shortcuts. SSHKeeper does
-not decode and redraw SSH output. The right sidebar in the dashboard contains
-actions for the selected profile; the separate **Menu** contains creation and
-global management actions.
+SSHKeeper remains a console application and works on headless Linux/macOS.
+Its TUI is the manager, while an isolated tmux 3.3+ server is the terminal
+engine. Normal SSH sessions no longer launch external terminal tabs or use
+the embedded x/vt renderer. The existing user tmux configuration is not loaded.
 
-- Linux: XFCE Terminal, GNOME Terminal and Konsole request a native tab;
-  Kitty requires its remote-control socket. XTerm, Zutty, Alacritty and the
-  system x-terminal-emulator fallback open native windows. The terminal chooses
-  the target window; an existing tab is not forcibly embedded in the dashboard.
-- macOS Terminal.app opens a native window using AppleScript (may require
-  automation permission).
-- With no supported graphical launcher (including Windows in this prototype),
-  the dashboard hands the current terminal to SSH and resumes on exit. This
-  fallback supports a single foreground session, not native multi-tab launching.
-- Set SSHKEEPER_TERMINAL to a supported launcher name, or current to force
-  direct handoff. No new clipboard or mouse-mode shortcuts are necessary.
-- Native sessions run independently; returning to the dashboard or stopping a
-  background tunnel does not close their terminal. The running count is tracked
-  while the dashboard process is alive.
-- The unlocked dashboard sends only the selected profile, route and necessary
-  SSH secrets through an owner-only one-use Unix socket. No master password,
-  plaintext credential file, credential argument or credential environment
-  variable is used. Key/passphrase profiles use OpenSSH directly; password
-  authentication retains a byte-transparent PTY for automatic prompt handling.
-- Existing profiles, vault, sync, forwards, tunnels and optional tmux sessions
-  use the same storage and command implementations.
+- Select a server in the dashboard and click **New SSH session**. Each connection
+  is separate, including multiple sessions for the same profile.
+- The full terminal is handed to the session. The manager's mouse-enabled
+  sidebar is only shown on its own screen.
+- **Ctrl+] then 0** (or **Ctrl+] then m**) returns to the dashboard without
+  disconnecting. Choose an existing session there to resume it. Double the
+  prefix to send it to the application. Ctrl+] then [ opens tmux scrollback.
+  Set SSHKEEPER_PREFIX to a tmux key name (e.g. C-b) to override the prefix.
+- The sidebar lists sessions with open, close, and **Keep session N** actions.
+  The per-session keep flag defaults to off. A clean remote exit removes that
+  session. A failed connection retains its output with open/reconnect/close.
+- On orderly manager exit, unmarked sessions and failed panes close; marked
+  sessions remain live. Restarting the manager discovers the same sessions.
+  Abrupt process termination leaves sessions recoverable. Background tunnels
+  are independent. Legacy optional tmux sessions remain accessible in Sessions.
+- Session secrets pass through the existing one-use owner-only Unix socket;
+  no master password or SSH credential is put into command arguments or files.
+- Native mouse handling is not forced by tmux. Remote full-screen applications
+  may request mouse reporting. Scrollback belongs to tmux, and native
+  clipboard/context-menu behavior still depends on the enclosing terminal.
 
-This is a pre-release experiment. Native window/tab placement is delegated to
-the terminal; there is no SSHKeeper sidebar over an active terminal session.
-
-### Persistent sessions (optional tmux)
-
-The older tmux-backed workflow remains available on Linux/macOS for a different
-use case: SSH sessions that should survive the sshkeeper process itself.
-
-- **Server Actions → Open persistent tmux session** creates a tmux window.
-- **Manage → Persistent tmux sessions** lists, attaches to, and closes those
-  windows.
-- If sshkeeper already runs inside tmux, it reuses that tmux session; otherwise
-  it uses the dedicated `sshkeeper` tmux workspace.
-- Password/key-passphrase sessions unlock the vault inside their tmux window;
-  secrets are never placed in command-line arguments or environment variables.
-
-`tmux` is optional. Windows uses direct foreground SSH; the
-persistent tmux backend is available through the Linux build in WSL if desired.
+Linux packages depend on tmux 3.3+. On macOS install it (e.g. brew install tmux).
+On Windows, older/missing tmux or with SSHKEEPER_TERMINAL=current, SSH runs
+directly in the current terminal and returns on exit; multiple live sessions
+are not available in that fallback. No graphical dependency is required.
 
 ## Routes, Tunnels, and Port Forwards
 

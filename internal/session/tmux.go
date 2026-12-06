@@ -13,6 +13,10 @@ import (
 var dedicatedWorkspace = "sshkeeper"
 
 type Window struct {
+	Managed     bool
+	Keep        bool
+	Dead        bool
+	ExitStatus  string
 	ID          string
 	Index       int
 	Name        string

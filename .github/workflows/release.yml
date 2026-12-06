@@ -33,6 +33,9 @@ jobs:
 
       # Gate the release on the same checks used locally. A red suite must not
       # be able to publish.
+      - name: install tmux integration dependency
+        run: sudo apt-get update && sudo apt-get install -y tmux
+
       - name: release checks
         run: make release-check
 

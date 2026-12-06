@@ -1,6 +1,7 @@
 package tui
 
 import (
+	tea "github.com/charmbracelet/bubbletea"
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
@@ -123,4 +124,36 @@ func (m *tuiModel) renderConfirmModal(width, maxHeight int) string {
 	}
 	lines = append(lines, "", " "+action)
 	return renderTitledPanel(width, len(lines)+2, m.confirm.title, "", lines)
+}
+
+// Confirmation buttons are clickable on the manager screen; the SSH pane
+// never uses this mouse handler.
+func (m *tuiModel) clickConfirm(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
+	if m.confirm == nil || m.confirm.pending {
+		return m, nil
+	}
+	event := tea.MouseEvent(msg)
+	if event.Button != tea.MouseButtonLeft || event.Action != tea.MouseActionPress {
+		return m, nil
+	}
+	lines := strings.Split(ansi.Strip(m.viewConfirm()), "\n")
+	if event.Y < 0 || event.Y >= len(lines) {
+		return m, nil
+	}
+	line := lines[event.Y]
+	cancel := i18n.T("[ Cancel ]", "[ Отмена ]")
+	accept := "[ " + m.confirm.verb + " ]"
+	a, b := strings.Index(line, cancel), strings.Index(line, accept)
+	if a < 0 || b < a {
+		return m, nil
+	}
+	start := ansi.StringWidth(line[:a])
+	if event.X >= start && event.X < start+ansi.StringWidth(cancel) {
+		return m.cancelConfirm()
+	}
+	start = ansi.StringWidth(line[:b])
+	if event.X >= start && event.X < start+ansi.StringWidth(accept) {
+		return m.acceptConfirm()
+	}
+	return m, nil
 }

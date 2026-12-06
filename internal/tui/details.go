@@ -86,7 +86,7 @@ func (m *tuiModel) serverDetailLines(server *model.Server, width int) []string {
 			lines = append(lines, forwardLine(fwd))
 		}
 	}
-	if OpenNativeSession != nil {
+	if modernSidebar() {
 		actions := m.detailActionLines(server, width-2)
 		lines = append(append(actions, ""), lines...)
 	} else {

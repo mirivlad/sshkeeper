@@ -10,17 +10,14 @@ import (
 	"github.com/mirivlad/sshkeeper/internal/ssh"
 )
 
-func openNativeSession(alias string) (*native.Session, error) {
-	if !native.Available() {
-		return nil, native.ErrUnavailable
-	}
+func nativeRequest(alias string) (native.Request, error) {
 	server, err := appDB.GetServer(alias)
 	if err != nil {
-		return nil, err
+		return native.Request{}, err
 	}
 	plan, err := ssh.PlanConnection(server, dbProfileResolver)
 	if err != nil {
-		return nil, err
+		return native.Request{}, err
 	}
 	request := native.Request{SSH: cfg.SSH, Target: server, Profiles: map[int64]*model.Server{}, Secrets: map[string]string{}}
 	get := serverVaultFunc(server)
@@ -42,15 +39,23 @@ func openNativeSession(alias string) (*native.Session, error) {
 		return nil
 	}
 	if err = save(server); err != nil {
-		return nil, err
+		return native.Request{}, err
 	}
 	for _, hop := range plan.Hops {
 		if hop.Server != nil {
 			request.Profiles[hop.Server.ID] = hop.Server
 			if err = save(hop.Server); err != nil {
-				return nil, err
+				return native.Request{}, err
 			}
 		}
+	}
+	return request, nil
+}
+
+func openNativeSession(alias string) (*native.Session, error) {
+	request, err := nativeRequest(alias)
+	if err != nil {
+		return nil, err
 	}
 	session, err := native.Open(request)
 	if err == nil {
@@ -61,7 +66,7 @@ func openNativeSession(alias string) (*native.Session, error) {
 
 // This child is deliberately handled before Cobra's DB/vault initialization.
 // It receives a narrowly scoped snapshot, not the master password or vault.
-func runNativeChild(socket string) error {
+func runNativeChild(socket string, hold bool) error {
 	request, conn, err := native.Receive(socket)
 	if err != nil {
 		return err
@@ -80,7 +85,7 @@ func runNativeChild(socket string) error {
 		return "", fmt.Errorf("secret missing for %s", alias)
 	}
 	err = ssh.ConnectNativeResolved(&config.Config{SSH: request.SSH}, request.Target, resolve, secret)
-	if err != nil {
+	if err != nil && hold {
 		fmt.Fprintln(os.Stderr, err)
 		fmt.Fprint(os.Stderr, "Press Enter to close / Нажмите Enter для закрытия: ")
 		var b [1]byte

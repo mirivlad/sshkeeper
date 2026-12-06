@@ -3,6 +3,7 @@
 package tunnel
 
 import (
+	"bufio"
 	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -13,11 +14,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/mirivlad/sshkeeper/internal/config"
 	"github.com/mirivlad/sshkeeper/internal/model"
+	"github.com/mirivlad/sshkeeper/internal/mux"
+	"github.com/mirivlad/sshkeeper/internal/native"
 	keeperSSH "github.com/mirivlad/sshkeeper/internal/ssh"
 	gossh "golang.org/x/crypto/ssh"
 )
@@ -138,6 +142,32 @@ func testEncryptedRoute(t *testing.T, hops int, encryptedTarget bool) {
 						go func() {
 							defer ch.Close()
 							for req := range requests {
+								if req.Type == "pty-req" || req.Type == "window-change" {
+									_ = req.Reply(true, nil)
+									continue
+								}
+								if req.Type == "shell" {
+									_ = req.Reply(true, nil)
+									_, _ = io.WriteString(ch, "SSHKEEPER_SHELL_READY\r\n")
+									reader := bufio.NewReader(ch)
+									var line strings.Builder
+									for {
+										key, readErr := reader.ReadByte()
+										if readErr != nil {
+											break
+										}
+										if key == '\r' || key == '\n' {
+											if strings.TrimSpace(line.String()) == "exit" {
+												break
+											}
+											line.Reset()
+										} else {
+											line.WriteByte(key)
+										}
+									}
+									_, _ = ch.SendRequest("exit-status", false, gossh.Marshal(struct{ Status uint32 }{0}))
+									return
+								}
 								if req.Type != "exec" {
 									_ = req.Reply(false, nil)
 									continue
@@ -237,6 +267,72 @@ func testEncryptedRoute(t *testing.T, hops int, encryptedTarget bool) {
 	for attempt := 1; attempt <= 3; attempt++ {
 		if err := keeperSSH.ConnectNativeResolved(cfg, target, resolve, getVault); err != nil {
 			t.Fatalf("native reconnect %d: %v", attempt, err)
+		}
+	}
+	// Also exercise the actual tmux child + one-use credential handoff.
+	if mux.Available() {
+		target.StartupCommand = ""
+		manager := mux.New(t.TempDir())
+		executable, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		request := native.Request{SSH: cfg.SSH, Target: target, Profiles: profiles, Secrets: map[string]string{}}
+		for alias, pass := range secrets {
+			request.Secrets[native.SecretKey(alias, "key_passphrase")] = pass
+		}
+		for attempt := 1; attempt <= 3; attempt++ {
+			id, err := manager.NewID()
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = manager.Close(id) })
+			session, err := native.Handoff(request, func(socket, _ string) error { return manager.Launch(id, target.Alias, target.ID, executable, socket) })
+			if err != nil {
+				t.Fatalf("tmux launch %d: %v", attempt, err)
+			}
+			deadline := time.Now().Add(5 * time.Second)
+			for {
+				out, _ := exec.Command("tmux", "-L", manager.Socket, "capture-pane", "-p", "-t", id+":0").Output()
+				if strings.Contains(string(out), "SSHKEEPER_SHELL_READY") {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("interactive SSH did not reach shell: %s", out)
+				}
+				time.Sleep(25 * time.Millisecond)
+			}
+			if output, err := exec.Command("tmux", "-L", manager.Socket, "send-keys", "-t", id+":0", "exit", "Enter").CombinedOutput(); err != nil {
+				t.Fatalf("send exit: %v: %s", err, output)
+			}
+			select {
+			case <-session.Done:
+			case <-time.After(10 * time.Second):
+				t.Fatal("tmux SSH child did not finish")
+			}
+			deadline = time.Now().Add(2 * time.Second)
+			for {
+				items, err := manager.List()
+				if err != nil {
+					t.Fatal(err)
+				}
+				found := false
+				for _, s := range items {
+					if s.ID == id {
+						found = true
+						if s.Dead {
+							t.Fatalf("tmux SSH attempt %d failed with status %s", attempt, s.ExitStatus)
+						}
+					}
+				}
+				if !found {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("clean SSH exit left tmux session")
+				}
+				time.Sleep(25 * time.Millisecond)
+			}
 		}
 	}
 	target.StartupCommand = ""

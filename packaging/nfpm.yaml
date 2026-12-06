@@ -13,9 +13,6 @@ vendor: sshkeeper
 homepage: https://github.com/mirivlad/sshkeeper
 license: MIT
 
-# Optional: enables tmux-backed persistent SSH sessions.
-recommends:
-  - tmux
 
 contents:
   - src: ${NFPM_BINARY}
@@ -43,12 +40,14 @@ overrides:
   deb:
     depends:
       - openssh-client
+      - tmux (>= 3.3)
     scripts:
       postinstall: ./packaging/scripts/postinstall.sh
       postremove: ./packaging/scripts/postremove.sh
   rpm:
     depends:
       - openssh-clients
+      - tmux >= 3.3
     scripts:
       postinstall: ./packaging/scripts/postinstall.sh
       postremove: ./packaging/scripts/postremove.sh

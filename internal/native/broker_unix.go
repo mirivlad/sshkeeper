@@ -107,3 +107,8 @@ func Receive(socket string) (Request, io.Closer, error) {
 	_ = conn.SetDeadline(time.Time{})
 	return request, conn, nil
 }
+
+// Handoff sends one scoped request to a child launched by the caller.
+func Handoff(request Request, launch func(socket, alias string) error) (*Session, error) {
+	return openWithLauncher(request, launch)
+}

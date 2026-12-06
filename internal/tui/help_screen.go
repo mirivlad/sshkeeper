@@ -52,6 +52,11 @@ func newHelpScreenModel(w, h int) *helpScreenModel {
 		helpScreenItem{key: "q  Ctrl+Q", action: i18n.T("Quit", "Выйти")},
 	}
 
+	if managedMode() {
+		// In the experimental multiplexer, legacy workspace key bindings do
+		// not exist. The prefix is configurable using SSHKEEPER_PREFIX.
+		items = append(append(append([]list.Item{}, items[:3]...), helpScreenItem{key: "Ctrl+] 0", action: i18n.T("Return to manager (default prefix)", "Вернуться в менеджер (префикс по умолчанию)")}, helpScreenItem{key: "Ctrl+] [", action: i18n.T("Session scrollback (default prefix)", "История сессии (префикс по умолчанию)")}), items[10:]...)
+	}
 	l := list.New(items, helpScreenDelegate{}, w, h-4)
 	l.Title = i18n.T("sshkeeper — Quick Help", "sshkeeper — Краткая справка")
 	l.SetShowStatusBar(false)
@@ -414,7 +419,7 @@ func newActionMenuModel(w, h int, availability ...bool) *actionMenuModel {
 	items := []list.Item{
 		actionMenuItem{label: i18n.T("Connect", "Подключиться"), action: "connect", description: i18n.T("Open SSH in the system terminal.", "Открыть SSH в системном терминале.")},
 	}
-	if sessionsAvailable {
+	if sessionsAvailable && !managedMode() {
 		items = append(items, actionMenuItem{label: i18n.T("Open persistent tmux session", "Открыть постоянную tmux-сессию"), action: "session_open", description: i18n.T("Open a Unix tmux-backed SSH session that can outlive sshkeeper.", "Открыть SSH-сессию tmux, которая может пережить сам sshkeeper.")})
 	}
 	items = append(items,
@@ -438,8 +443,8 @@ func newManageMenuModel(w, h int, availability ...bool) *actionMenuModel {
 		actionMenuItem{label: i18n.T("Tags", "Теги"), action: "tags", description: i18n.T("Manage tags and apply them to selected servers.", "Управлять тегами и назначать их выбранным серверам.")},
 		actionMenuItem{label: i18n.T("Command templates", "Шаблоны команд"), action: "templates", description: i18n.T("Manage reusable commands.", "Управлять повторно используемыми командами.")},
 	}
-	if sessionsAvailable {
-		items = append(items, actionMenuItem{label: i18n.T("Persistent tmux sessions", "Постоянные tmux-сессии"), action: "sessions", description: i18n.T("Attach to or close Unix tmux-backed SSH sessions.", "Подключиться к постоянным SSH-сессиям tmux или закрыть их.")})
+	if sessionsAvailable || managedMode() {
+		items = append(items, actionMenuItem{label: sessionMenuLabel(), action: "sessions", description: i18n.T("Attach to or close Unix tmux-backed SSH sessions.", "Подключиться к постоянным SSH-сессиям tmux или закрыть их.")})
 	}
 	items = append(items,
 		actionMenuItem{label: i18n.T("Running tunnels", "Работающие туннели"), action: "tunnels", description: i18n.T("Inspect and stop tracked background tunnel processes.", "Просматривать и останавливать фоновые процессы туннелей.")},
@@ -449,7 +454,7 @@ func newManageMenuModel(w, h int, availability ...bool) *actionMenuModel {
 		actionMenuItem{label: i18n.T("Vault: lock", "Заблокировать хранилище"), action: "vault_lock", description: i18n.T("Lock secrets for the current session.", "Заблокировать секреты текущей сессии.")},
 		actionMenuItem{label: i18n.T("Vault: change password", "Сменить пароль хранилища"), action: "vault_change_pw", description: i18n.T("Change the password protecting stored secrets.", "Изменить пароль защиты сохранённых секретов.")},
 	)
-	if OpenNativeSession != nil {
+	if modernSidebar() {
 		items = append([]list.Item{actionMenuItem{label: i18n.T("Add server", "Добавить сервер"), action: "add", description: i18n.T("Create a new server profile.", "Создать новый профиль сервера.")}, actionMenuItem{label: i18n.T("Create port forward", "Создать проброс порта"), action: "create_forward", description: i18n.T("Create a rule for the selected server.", "Создать правило для выбранного сервера.")}}, items...)
 	}
 	return newMenuModel(i18n.T("Manage", "Управление"), items, w, h)
@@ -612,4 +617,11 @@ func (m *actionMenuModel) clickAction(msg tea.MouseMsg) bool {
 	}
 	m.list.Select(index)
 	return true
+}
+
+func sessionMenuLabel() string {
+	if managedMode() {
+		return i18n.T("SSH sessions", "SSH-сессии")
+	}
+	return i18n.T("Persistent tmux sessions", "Постоянные tmux-сессии")
 }

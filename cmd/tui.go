@@ -10,6 +10,8 @@ import (
 	"github.com/mirivlad/sshkeeper/internal/config"
 	"github.com/mirivlad/sshkeeper/internal/i18n"
 	"github.com/mirivlad/sshkeeper/internal/model"
+	"github.com/mirivlad/sshkeeper/internal/mux"
+	"github.com/mirivlad/sshkeeper/internal/native"
 	sessionpkg "github.com/mirivlad/sshkeeper/internal/session"
 	"github.com/mirivlad/sshkeeper/internal/ssh"
 	"github.com/mirivlad/sshkeeper/internal/tui"
@@ -173,7 +175,19 @@ func runTUI() error {
 	tui.DeleteForward = func(forwardID int64) error {
 		return appDB.DeleteForward(forwardID)
 	}
-	tui.OpenNativeSession = openNativeSession
+	// Normal SSH sessions are owned by a private tmux server. No GUI launcher.
+	var manager *mux.Manager
+	tui.ManagedSessions = nil
+	tui.SetManagedKeep = nil
+	tui.CloseManagedSession = nil
+	tui.OpenNativeSession = func(string) (*native.Session, error) { return nil, native.ErrUnavailable }
+	if mux.Available() && os.Getenv("SSHKEEPER_TERMINAL") != "current" {
+		manager = mux.New(cfg.DataDir)
+		tui.OpenNativeSession = nil
+		tui.ManagedSessions = manager.List
+		tui.SetManagedKeep = manager.SetKeep
+		tui.CloseManagedSession = manager.Close
+	}
 
 	tui.StopBackgroundTunnels = func(alias string) error {
 		if err := tunnelpkg.Reload(); err != nil {
@@ -234,9 +248,19 @@ func runTUI() error {
 
 	// Run TUI in a loop — if user requests connect, handle it and restart TUI
 	var state tui.State
+	if manager == nil && os.Getenv("SSHKEEPER_TERMINAL") != "current" {
+		state.Notice = tr("tmux 3.3+ required for multiple sessions; using direct SSH.", "Для нескольких сессий нужен tmux 3.3+; используется прямой SSH.")
+	}
 	for {
 		m := tui.New(servers)
 		m.Restore(state)
+		if manager != nil {
+			items, listErr := manager.List()
+			if listErr != nil {
+				return listErr
+			}
+			m.SetManagedSessions(items)
+		}
 		state = tui.State{}
 		p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion())
 		// Background work (sync saves the vault) must not print over the TUI.
@@ -251,6 +275,25 @@ func runTUI() error {
 		// Check if TUI requested a connect action
 		result := m.Result()
 		state = m.State()
+		if manager != nil && result != nil && (result.Action == "mux_open" || result.Action == "mux_attach" || result.Action == "mux_reconnect") {
+			id := result.SessionID
+			var actionErr error
+			if result.Action == "mux_reconnect" {
+				actionErr = manager.Close(id)
+			}
+			if actionErr == nil && result.Action != "mux_attach" {
+				id, actionErr = launchManagedSession(manager, result.Server.Alias)
+			}
+			if actionErr == nil {
+				actionErr = manager.Attach(id)
+			}
+			if actionErr != nil {
+				state.Notice = actionErr.Error()
+				state.NoticeIsError = true
+			}
+			servers, _ = appDB.ListServers()
+			continue
+		}
 		if result != nil && result.Action == "session_open" && result.Server != nil {
 			fresh, err := appDB.GetServer(result.Server.Alias)
 			if err != nil {
@@ -406,6 +449,9 @@ func runTUI() error {
 		// process, so a real application exit closes them. Temporary TUI
 		// restarts above keep them through tui.State.
 		m.CloseWorkspaceSessions()
+		if manager != nil {
+			return manager.CloseTransient()
+		}
 		return nil
 	}
 }

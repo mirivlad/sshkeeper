@@ -24,12 +24,24 @@ type sessionItem struct {
 
 func (i sessionItem) Title() string {
 	active := ""
-	if i.window.Active {
+	if i.window.Dead {
+		active = i18n.T(" failed", " ошибка")
+	} else if i.window.Active {
 		active = i18n.T(" active", " активна")
 	}
 	return fmt.Sprintf("%-28s  #%d%s", truncate(i.window.ServerAlias, 28), i.window.Index, active)
 }
 func (i sessionItem) Description() string {
+	if i.window.Managed {
+		if i.window.Dead {
+			return i18n.Tf("Connection ended (%s); Enter shows output", "Соединение завершилось (%s); Enter — вывод", i.window.ExitStatus)
+		}
+		mark := "[ ]"
+		if i.window.Keep {
+			mark = "[x]"
+		}
+		return mark + " " + i18n.T("Keep on exit (Space)", "Сохранять при выходе (Пробел)")
+	}
 	if i.window.StartedAt.IsZero() {
 		return i18n.T("tmux window ", "окно tmux ") + i.window.ID
 	}
@@ -52,9 +64,27 @@ func newSessionScreenModel(w, h int) *sessionScreenModel {
 
 func (m *sessionScreenModel) loadSessions() tea.Cmd {
 	return func() tea.Msg {
-		windows, err := sessionpkg.List()
+		windows, err := listAllSessions()
 		return sessionsLoadedMsg{sessions: windows, err: err, closed: true}
 	}
+}
+func listAllSessions() ([]sessionpkg.Window, error) {
+	if ManagedSessions == nil {
+		return sessionpkg.List()
+	}
+	items, err := ManagedSessions()
+	if err != nil {
+		return nil, err
+	}
+	var windows []sessionpkg.Window
+	for i, s := range items {
+		windows = append(windows, sessionpkg.Window{ID: s.ID, Index: i + 1, ServerAlias: s.Alias, StartedAt: s.StartedAt, Managed: true, Keep: s.Keep, Dead: s.Dead, ExitStatus: s.ExitStatus})
+	}
+	// Existing optional legacy tmux sessions remain accessible, without changing their lifetime.
+	if old, err := sessionpkg.List(); err == nil {
+		windows = append(windows, old...)
+	}
+	return windows, nil
 }
 func (m *sessionScreenModel) setSessions(windows []sessionpkg.Window) {
 	m.sessions = windows
@@ -82,7 +112,7 @@ func (m *sessionScreenModel) closeSelected() tea.Cmd {
 	id := selected.ID
 	return func() tea.Msg {
 		err := sessionpkg.Close(id)
-		windows, listErr := sessionpkg.List()
+		windows, listErr := listAllSessions()
 		if err == nil {
 			err = listErr
 		}
@@ -121,6 +151,7 @@ func (m *sessionScreenModel) View() string {
 		footer: []helpItem{
 			{Key: "Enter", Action: i18n.T("attach", "подключиться")},
 			{Key: "Ctrl+D (d)", Action: i18n.T("close", "закрыть")},
+			{Key: "Space", Action: i18n.T("keep on exit", "сохранять при выходе")},
 			{Key: "Ctrl+R (r)", Action: i18n.T("refresh", "обновить")},
 			{Key: "Ctrl+H", Action: i18n.T("help", "справка")},
 			{Key: "Esc", Action: i18n.T("back", "назад")},

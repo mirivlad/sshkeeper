@@ -10,9 +10,10 @@ import (
 )
 
 type profileAction struct {
-	id    string
-	label string
-	hint  string
+	sessionID string
+	id        string
+	label     string
+	hint      string
 }
 
 func (m *tuiModel) profileActions(server *model.Server) []profileAction {
@@ -50,8 +51,32 @@ func (m *tuiModel) profileActions(server *model.Server) []profileAction {
 		label: i18n.T("Port-forward rules", "Правила проброса"),
 		hint:  i18n.T("add, edit, enable or disable forwards", "добавить, изменить, включить или выключить пробросы"),
 	})
-	if OpenNativeSession != nil {
+	if modernSidebar() {
 		actions[0].hint = i18n.T("open in system terminal", "открыть в системном терминале")
+		if managedMode() {
+			actions[0].label = i18n.T("New SSH session", "Новая SSH-сессия")
+			actions[0].hint = ""
+			var rows []profileAction
+			for i, s := range m.managedFor(server) {
+				n := i + 1
+				label := i18n.Tf("Session %d: open", "Сессия %d: открыть", n)
+				if s.Dead {
+					label = i18n.Tf("Session %d: error (%s)", "Сессия %d: ошибка (%s)", n, s.ExitStatus)
+				}
+				rows = append(rows, profileAction{id: "mux_attach", sessionID: s.ID, label: label})
+				if !s.Dead {
+					mark := "[ ]"
+					if s.Keep {
+						mark = "[x]"
+					}
+					rows = append(rows, profileAction{id: "mux_keep", sessionID: s.ID, label: fmt.Sprintf("%s %s", mark, i18n.Tf("Keep session %d", "Сохранять сессию %d", n))})
+				} else {
+					rows = append(rows, profileAction{id: "mux_reconnect", sessionID: s.ID, label: i18n.Tf("Reconnect %d", "Переподключить %d", n)})
+				}
+				rows = append(rows, profileAction{id: "mux_close", sessionID: s.ID, label: i18n.Tf("Close session %d", "Закрыть сессию %d", n)})
+			}
+			actions = append(append(append([]profileAction{}, actions[0]), rows...), actions[1:]...)
+		}
 		if enabled > 0 {
 			actions = append(actions, profileAction{id: "tunnel", label: i18n.T("Connect with forwards", "Подключить с пробросом")}, profileAction{id: "tunnel_n", label: i18n.T("Foreground tunnel only", "Туннель без оболочки")})
 		}
@@ -61,7 +86,7 @@ func (m *tuiModel) profileActions(server *model.Server) []profileAction {
 			profileAction{id: "route", label: i18n.T("SSH route", "SSH-маршрут")},
 			profileAction{id: "template", label: i18n.T("Run command template", "Выполнить шаблон")},
 		)
-		if m.sessionsAvailable {
+		if m.sessionsAvailable && !managedMode() {
 			actions = append(actions, profileAction{id: "session_open", label: i18n.T("Persistent tmux", "Постоянная tmux-сессия")})
 		}
 		actions = append(actions,
@@ -80,7 +105,7 @@ func (m *tuiModel) detailActionIndexAtLine(server *model.Server, width, line int
 		return -1
 	}
 	actions := m.profileActions(server)
-	if OpenNativeSession != nil {
+	if modernSidebar() {
 		start, end := m.nativeActionRange(server)
 		// First inner row is the Actions heading; then the scrollable actions.
 		index := start + line - 1
@@ -127,7 +152,7 @@ func (m *tuiModel) detailActionLines(server *model.Server, width int) []string {
 	m.clampDetailAction(server)
 	lines := []string{"", dashboardSection(i18n.T("Actions", "Действия"))}
 	start, end := 0, len(actions)
-	if OpenNativeSession != nil {
+	if modernSidebar() {
 		start, end = m.nativeActionRange(server)
 		heading := i18n.T("Actions", "Действия")
 		if end-start < len(actions) {
@@ -194,10 +219,24 @@ func (m *tuiModel) updateDetailActions(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m *tuiModel) runDetailAction(server *model.Server, action profileAction) (tea.Model, tea.Cmd) {
-	if OpenNativeSession != nil && action.id != "tunnel-start" && action.id != "tunnel-stop" && action.id != "tunnel-connect" {
+	if modernSidebar() && action.id != "tunnel-start" && action.id != "tunnel-stop" && action.id != "tunnel-connect" {
 		m.dashboardFocus = 0
 	}
 	switch action.id {
+	case "mux_attach":
+		m.result = &TUIResult{Action: "mux_attach", SessionID: action.sessionID, Server: server}
+		return m, tea.Quit
+	case "mux_reconnect":
+		m.result = &TUIResult{Action: "mux_reconnect", SessionID: action.sessionID, Server: server}
+		return m, tea.Quit
+	case "mux_keep":
+		if s, ok := m.managedSessionByID(action.sessionID); ok && !s.Dead {
+			return m, func() tea.Msg { return managedChangedMsg{err: SetManagedKeep(s.ID, !s.Keep)} }
+		}
+		return m, nil
+	case "mux_close":
+		m.confirmManagedClose(action.sessionID, server.Alias)
+		return m, nil
 	case "test":
 		return m, m.testServersCmd([]*model.Server{server})
 	case "edit", "route":

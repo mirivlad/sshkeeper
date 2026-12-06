@@ -588,12 +588,27 @@ func (m *tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.handleSyncTick(msg)
 
 	case runtimeLoadedMsg:
+		if msg.status.managedErr != nil {
+			msg.status.managed = m.runtime.managed
+			m.err = msg.status.managedErr
+		}
 		m.runtime = msg.status
 		return m, nil
 
 	case runtimeTickMsg:
 		return m, tea.Batch(m.loadRuntimeCmd(), runtimeTickCmd())
 
+	case managedChangedMsg:
+		if m.confirm != nil && m.confirm.pending {
+			m.finishConfirm()
+		}
+		if msg.err != nil {
+			m.err = msg.err
+		}
+		if m.screen == screenSessionManager && m.sessionScreen != nil {
+			return m, tea.Batch(m.loadRuntimeCmd(), m.sessionScreen.loadSessions())
+		}
+		return m, m.loadRuntimeCmd()
 	case nativeOpenedMsg:
 		delete(m.nativeOpening, msg.alias)
 		if msg.fallback {
@@ -727,6 +742,9 @@ func (m *tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case connectRequestMsg:
+		if msg.server != nil && managedMode() {
+			return m.managedOpen(msg.server)
+		}
 		if msg.server != nil && (OpenNativeSession != nil || OpenWorkspaceSession != nil) {
 			return m.openWorkspaceSession(msg.server.Alias)
 		}
@@ -1026,8 +1044,10 @@ func (m *tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.MouseMsg:
-		if OpenNativeSession != nil {
+		if modernSidebar() {
 			switch m.screen {
+			case screenConfirm:
+				return m.clickConfirm(msg)
 			case screenManageMenu:
 				if m.manageMenu != nil && m.manageMenu.clickAction(msg) {
 					return m.updateManageMenu(tea.KeyMsg{Type: tea.KeyEnter})
@@ -1394,7 +1414,15 @@ func (m *tuiModel) requestQuit() (tea.Model, tea.Cmd) {
 			liveSessions++
 		}
 	}
-	if !dirty && liveSessions == 0 {
+	managedClose, managedKeep := 0, 0
+	for _, s := range m.runtime.managed {
+		if s.Keep && !s.Dead {
+			managedKeep++
+		} else {
+			managedClose++
+		}
+	}
+	if !dirty && liveSessions == 0 && managedClose+managedKeep == 0 {
 		return m, tea.Quit
 	}
 	origin := m.screen
@@ -1407,6 +1435,13 @@ func (m *tuiModel) requestQuit() (tea.Model, tea.Cmd) {
 		if liveSessions > 0 {
 			target += i18n.Tf(" · %d live SSH session(s)", " · активных SSH-сессий: %d", liveSessions)
 			consequence += " " + i18n.T("Live workspace sessions will also be closed.", "Активные SSH-сессии также будут закрыты.")
+		}
+	}
+	if managedClose+managedKeep > 0 {
+		target = i18n.Tf("%d SSH sessions", "SSH-сессий: %d", managedClose+managedKeep)
+		consequence = i18n.Tf("%d sessions will close, %d will remain active.", "Будут закрыты %d сессий, останутся активными %d.", managedClose, managedKeep)
+		if dirty {
+			consequence += " " + i18n.T("Unsaved edits will be lost.", "Несохранённые изменения будут потеряны.")
 		}
 	}
 	m.beginConfirm(confirmState{
@@ -2391,13 +2426,24 @@ func (m *tuiModel) startForwardListTunnel() (tea.Model, tea.Cmd) {
 
 func (m *tuiModel) updateSessionManager(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.Type {
+	case tea.KeySpace:
+		if m.sessionScreen != nil {
+			if s := m.sessionScreen.selected(); s != nil && s.Managed && !s.Dead {
+				return m, func() tea.Msg { return managedChangedMsg{err: SetManagedKeep(s.ID, !s.Keep)} }
+			}
+		}
+		return m, nil
 	case tea.KeyEsc:
 		m.sessionScreen = nil
 		return m.leaveManager("sessions", nil)
 	case tea.KeyEnter:
 		if m.sessionScreen != nil {
 			if selected := m.sessionScreen.selected(); selected != nil {
-				m.result = &TUIResult{Action: "session_attach", SessionID: selected.ID}
+				action := "session_attach"
+				if selected.Managed {
+					action = "mux_attach"
+				}
+				m.result = &TUIResult{Action: action, SessionID: selected.ID}
 				return m, tea.Quit
 			}
 		}
@@ -2603,6 +2649,10 @@ func (m *tuiModel) confirmSessionClose() {
 	}
 	selected := m.sessionScreen.selected()
 	if selected == nil {
+		return
+	}
+	if selected.Managed {
+		m.confirmManagedClose(selected.ID, selected.ServerAlias)
 		return
 	}
 	m.beginConfirm(confirmState{
@@ -3176,7 +3226,7 @@ func (m *tuiModel) renderListHelp(selectedCount int, hasBackgroundResult bool) s
 }
 
 func (m *tuiModel) listHelpItems(selectedCount int, hasBackgroundResult bool) []helpItem {
-	if OpenNativeSession != nil && m.screen != screenSearch {
+	if modernSidebar() && m.screen != screenSearch {
 		return []helpItem{{Key: "Tab", Action: i18n.T("sidebar", "сайдбар")}, {Key: "↑/↓", Action: i18n.T("navigate", "навигация")}, {Key: "Enter", Action: i18n.T("open", "открыть")}, {Key: "?", Action: i18n.T("help", "справка")}, {Key: "q", Action: i18n.T("quit", "выход")}}
 	}
 	if len(m.servers) == 0 {

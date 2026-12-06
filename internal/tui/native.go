@@ -5,6 +5,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/mirivlad/sshkeeper/internal/i18n"
 	"github.com/mirivlad/sshkeeper/internal/model"
+	"github.com/mirivlad/sshkeeper/internal/mux"
 	"github.com/mirivlad/sshkeeper/internal/native"
 )
 
@@ -45,8 +46,55 @@ func nativeWatchCmd(session *native.Session) tea.Cmd {
 	return func() tea.Msg { <-session.Done; return nativeClosedMsg{id: session.ID} }
 }
 
+// ManagedSessions is backed by the isolated tmux server in new-arc.
+var ManagedSessions func() ([]mux.Session, error)
+var SetManagedKeep func(string, bool) error
+var CloseManagedSession func(string) error
+
+func managedMode() bool            { return ManagedSessions != nil }
+func modernSidebar() bool          { return managedMode() || OpenNativeSession != nil }
+func managedSessionsLabel() string { return i18n.T("[Sessions]", "[Сессии]") }
+
+func (m *tuiModel) managedFor(server *model.Server) []mux.Session {
+	if server == nil {
+		return nil
+	}
+	var result []mux.Session
+	for _, s := range m.runtime.managed {
+		if (s.ProfileID > 0 && s.ProfileID == server.ID) || (s.ProfileID == 0 && s.Alias == server.Alias) {
+			result = append(result, s)
+		}
+	}
+	return result
+}
+func (m *tuiModel) SetManagedSessions(sessions []mux.Session) { m.runtime.managed = sessions }
+func (m *tuiModel) managedOpen(server *model.Server) (tea.Model, tea.Cmd) {
+	m.result = &TUIResult{Server: server, Action: "mux_open"}
+	return m, tea.Quit
+}
+
+type managedChangedMsg struct{ err error }
+
+func (m *tuiModel) confirmManagedClose(id, alias string) {
+	m.beginConfirm(confirmState{
+		title:       i18n.T("Close SSH session?", "Закрыть SSH-сессию?"),
+		target:      alias,
+		consequence: i18n.T("The remote connection will be terminated.", "Удалённое соединение будет завершено."),
+		verb:        i18n.T("Close", "Закрыть"), parent: m.screen,
+		action: func() tea.Cmd { return func() tea.Msg { return managedChangedMsg{err: CloseManagedSession(id)} } },
+	})
+}
+func (m *tuiModel) managedSessionByID(id string) (mux.Session, bool) {
+	for _, s := range m.runtime.managed {
+		if s.ID == id {
+			return s, true
+		}
+	}
+	return mux.Session{}, false
+}
+
 func (m *tuiModel) dashboardHasSidebar() bool {
-	if OpenNativeSession != nil {
+	if modernSidebar() {
 		return classifyTerminal(m.width, m.height) != sizeBelowFloor
 	}
 	return classifyTerminal(m.width, m.height) == sizeWide

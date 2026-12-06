@@ -2,8 +2,11 @@ package cmd
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
+	"github.com/mirivlad/sshkeeper/internal/mux"
 	"os"
+	"os/exec"
 	"syscall"
 
 	"github.com/inconshreveable/mousetrap"
@@ -39,10 +42,21 @@ to launch SSH sessions using the system OpenSSH client.`, `sshkeeper — кон�
 }
 
 func Execute() {
-	if len(os.Args) == 3 && os.Args[1] == "__native-session" {
-		if err := runNativeChild(os.Args[2]); err != nil {
+	if len(os.Args) == 3 && (os.Args[1] == "__native-session" || os.Args[1] == "__mux-session") {
+		if err := runNativeChild(os.Args[2], os.Args[1] == "__native-session"); err != nil {
 			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
+			code := 1
+			var exitErr *exec.ExitError
+			if errors.As(err, &exitErr) && exitErr.ExitCode() > 0 {
+				code = exitErr.ExitCode()
+			}
+			if os.Args[1] == "__mux-session" {
+				_ = mux.RecordExit(code)
+			}
+			os.Exit(code)
+		}
+		if os.Args[1] == "__mux-session" {
+			_ = mux.RecordExit(0)
 		}
 		return
 	}

@@ -222,6 +222,13 @@ func (m *tuiModel) workspaceWatchCmds() []tea.Cmd {
 
 func (m *tuiModel) workspaceSessionCount(alias string) int {
 	count := 0
+	if server := m.selectedServerByAlias(alias); server != nil {
+		for _, s := range m.managedFor(server) {
+			if !s.Dead {
+				count++
+			}
+		}
+	}
 	for _, s := range m.nativeSessions {
 		if s.Alias == alias {
 			count++
@@ -252,6 +259,11 @@ func (m *tuiModel) workspaceIndexByAlias(alias string) int {
 }
 
 func (m *tuiModel) openWorkspaceSession(serverAlias string) (tea.Model, tea.Cmd) {
+	if managedMode() {
+		if server := m.selectedServerByAlias(serverAlias); server != nil {
+			return m.managedOpen(server)
+		}
+	}
 	if OpenNativeSession != nil {
 		return m.openNativeSession(serverAlias)
 	}
@@ -885,7 +897,7 @@ func (m *tuiModel) updateDashboardMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 	}
-	if OpenNativeSession != nil {
+	if modernSidebar() {
 		if event.Y == 2 && event.Action == tea.MouseActionPress && event.Button == tea.MouseButtonLeft {
 			if event.X < lineWidth(nativeMenuLabel()) {
 				m.openManageMenu("add")
@@ -894,6 +906,13 @@ func (m *tuiModel) updateDashboardMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			start := lineWidth(nativeMenuLabel()) + 2
 			if event.X >= start && event.X < start+lineWidth(nativeSearchLabel()) {
 				return m.startFilter()
+			}
+			start += lineWidth(nativeSearchLabel()) + 2
+			if managedMode() && event.X >= start && event.X < start+lineWidth(managedSessionsLabel()) {
+				m.managerParent = screenList
+				m.sessionScreen = newSessionScreenModel(m.width, m.height)
+				m.screen = screenSessionManager
+				return m, m.sessionScreen.loadSessions()
 			}
 		}
 		if m.dashboardHasSidebar() && event.X > max(1, m.width-1)*62/100 && event.Y >= m.dashboardBodyTop(max(1, m.width-1)) && event.IsWheel() {
@@ -930,7 +949,7 @@ func (m *tuiModel) updateDashboardMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 			m.dashboardFocus = 1
-			if OpenNativeSession == nil {
+			if !modernSidebar() {
 				m.detailAction = 0
 			}
 
