@@ -14,6 +14,7 @@ import (
 	"github.com/atotto/clipboard"
 
 	tea "github.com/charmbracelet/bubbletea"
+	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/vt"
 	"github.com/mirivlad/sshkeeper/internal/i18n"
 	workspacepkg "github.com/mirivlad/sshkeeper/internal/workspace"
@@ -442,7 +443,7 @@ func (m *tuiModel) updateWorkspaceKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if !msg.Paste && msg.Type == tea.KeyRunes && len(msg.Runes) > 0 {
 		session.ClearSelection()
 	}
-	if msg.Type == tea.KeyPgUp || msg.Type == tea.KeyPgDown {
+	if (msg.Type == tea.KeyPgUp || msg.Type == tea.KeyPgDown) && !session.MouseReporting() {
 		_, pageHeight := m.workspaceTerminalSize()
 		delta := max(1, pageHeight-1)
 		if msg.Type == tea.KeyPgDown {
@@ -480,6 +481,24 @@ func (m *tuiModel) updateWorkspaceKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		for _, r := range msg.Runes {
 			session.SendKey(vt.KeyPressEvent{Code: r, Mod: mod})
+		}
+		return m, nil
+	}
+	if msg.Type <= tea.KeyF1 && msg.Type >= tea.KeyF20 && (msg.Alt || msg.Type <= tea.KeyF13) {
+		n := int(tea.KeyF1 - msg.Type)
+		modifier := 1
+		if msg.Alt {
+			modifier += 2
+		}
+		if n >= 12 {
+			n -= 12
+			modifier++
+		}
+		if n < 4 {
+			session.SendText(fmt.Sprintf("\x1b[1;%d%c", modifier, 'P'+n))
+		} else {
+			codes := []int{15, 17, 18, 19, 20, 21, 23, 24}
+			session.SendText(fmt.Sprintf("\x1b[%d;%d~", codes[n-4], modifier))
 		}
 		return m, nil
 	}
@@ -568,8 +587,8 @@ func workspaceVTKey(msg tea.KeyMsg) (vt.KeyPressEvent, bool) {
 	case tea.KeyShiftRight:
 		return vt.KeyPressEvent{Code: vt.KeyRight, Mod: mod | vt.ModShift}, true
 	}
-	if msg.Type >= tea.KeyF1 && msg.Type <= tea.KeyF20 {
-		code := vt.KeyF1 + rune(msg.Type-tea.KeyF1)
+	if msg.Type <= tea.KeyF1 && msg.Type >= tea.KeyF20 {
+		code := vt.KeyF1 + rune(tea.KeyF1-msg.Type)
 		return plain(code)
 	}
 	return vt.KeyPressEvent{}, false
@@ -648,6 +667,8 @@ func (m *tuiModel) viewWorkspaceSession() string {
 	var statusLine string
 	if m.workspaceNativeMouse {
 		statusLine = fitLine(i18n.T("Native selection · Ctrl+Shift+C: copy · Alt+M: scroll", "Выделение терминала · Ctrl+Shift+C: копия · Alt+M: прокрутка")+"  "+status, width)
+	} else if session.MouseReporting() && session.ScrollOffset() == 0 {
+		statusLine = fitLine(workspaceCopyLabel()+"  "+i18n.T("Mouse: remote · Shift+drag: select · Alt+M: native", "Мышь: удалённая · Shift+мышь: выделение · Alt+M: терминал")+"  "+status, width)
 	} else {
 		// The Copy label starts at x=0, matching the click target below.
 		statusLine = fitLine(workspaceCopyLabel()+"  "+i18n.T("Wheel: scroll · drag: select · Alt+C: copy · Alt+M: native", "Колесо: прокрутка · мышь: выделение · Alt+C: копия · Alt+M: терминал")+"  "+status, width)
@@ -766,6 +787,32 @@ func (m *tuiModel) updateWorkspaceMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	if event.Action == tea.MouseActionPress && event.Button == tea.MouseButtonLeft &&
 		event.Y == m.height-1 && event.X >= 0 && event.X < lineWidth(workspaceCopyLabel()) {
 		return m, workspaceCopyCmd(session.SelectedText())
+	}
+	// The application owns the terminal body when it enables mouse reporting.
+	// Shift preserves local copy/selection, and the tab/status rows stay local.
+	if !event.Shift && session.ScrollOffset() == 0 && event.Y >= 1 && event.Y < m.height-1 {
+		mouse := uv.Mouse{X: event.X, Y: event.Y - 1, Button: vt.MouseButton(event.Button)}
+		if event.Alt {
+			mouse.Mod |= vt.ModAlt
+		}
+		if event.Ctrl {
+			mouse.Mod |= vt.ModCtrl
+		}
+		var remote vt.Mouse
+		switch {
+		case event.IsWheel():
+			remote = vt.MouseWheel(mouse)
+		case event.Action == tea.MouseActionPress:
+			remote = vt.MouseClick(mouse)
+		case event.Action == tea.MouseActionRelease:
+			remote = vt.MouseRelease(mouse)
+		case event.Action == tea.MouseActionMotion:
+			remote = vt.MouseMotion(mouse)
+		}
+		if remote != nil && session.SendMouse(remote) {
+			session.ClearSelection()
+			return m, nil
+		}
 	}
 	if event.Action == tea.MouseActionPress && event.Button == tea.MouseButtonMiddle && event.Y >= 1 && event.Y < m.height-1 {
 		return m, workspacePasteCmd(session, true)

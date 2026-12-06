@@ -275,7 +275,11 @@ you return to the server dashboard or switch to another SSH tab.
   (with automatic scrolling at the edges), and double/triple-click selection.
   Selection updates PRIMARY where supported, but never overwrites CLIPBOARD.
   Click the visible **[Copy]** action or press `Alt+C` to copy to CLIPBOARD.
-  Middle-click pastes PRIMARY.
+  Middle-click pastes PRIMARY. When a remote program requests mouse reporting
+  (e.g. Midnight Commander or Vim), clicks, dragging and wheel events go to
+  that program instead. Use Shift+drag for local selection or Alt+M for native
+  terminal selection. Normal scrollback behavior resumes when reporting ends.
+- F1–F20 are forwarded to the remote PTY; F10 exits Midnight Commander normally.
 - Press `Alt+M` to toggle **native terminal selection mode**, where drag and
   `Ctrl+Shift+C` belong to the enclosing terminal (e.g. XFCE Terminal).
   In native mode the mouse wheel can navigate shell command history instead

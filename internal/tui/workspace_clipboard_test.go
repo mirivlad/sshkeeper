@@ -293,3 +293,16 @@ func TestWorkspacePasteErrorIsVisible(t *testing.T) {
 		t.Fatalf("clipboard failure is silent: %q", m.workspaceCopyNotice)
 	}
 }
+
+func TestWorkspaceFunctionKeysReachPTY(t *testing.T) {
+	proc := newClipboardWorkspaceProcess()
+	session := workspacepkg.New("function-keys", proc, 80, 24)
+	t.Cleanup(func() { _ = session.Close() })
+	m := New(nil)
+	m.workspaceSessions = []*workspacepkg.Session{session}
+	m.workspaceActive = 1
+	for i, want := range []string{"\x1bOP", "\x1bOQ", "\x1bOR", "\x1bOS", "\x1b[15~", "\x1b[17~", "\x1b[18~", "\x1b[19~", "\x1b[20~", "\x1b[21~", "\x1b[23~", "\x1b[24~", "\x1b[1;2P", "\x1b[1;2Q", "\x1b[1;2R", "\x1b[1;2S", "\x1b[15;2~", "\x1b[17;2~", "\x1b[18;2~", "\x1b[19;2~"} {
+		m.Update(tea.KeyMsg{Type: tea.KeyF1 - tea.KeyType(i)})
+		assertWorkspaceInput(t, proc, want)
+	}
+}

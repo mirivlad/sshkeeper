@@ -9,6 +9,7 @@ import (
 	"time"
 
 	uv "github.com/charmbracelet/ultraviolet"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/vt"
 )
 
@@ -47,6 +48,8 @@ type Session struct {
 	updates              chan struct{}
 	once                 sync.Once
 	inputCloseOnce       sync.Once
+	mouseModes           map[ansi.Mode]bool // protected by screenMu; set by emulator callbacks
+	mouseButton          vt.MouseButton
 	selectionStart       selectionPoint // Protected by screenMu.
 	selectionEnd         selectionPoint
 	selectionSet         bool
@@ -75,6 +78,16 @@ func New(alias string, proc Process, width, height int) *Session {
 		outputDone: make(chan struct{}),
 		updates:    make(chan struct{}),
 	}
+	s.mouseModes = make(map[ansi.Mode]bool)
+	s.emu.SetCallbacks(vt.Callbacks{
+		EnableMode: func(mode ansi.Mode) { s.mouseModes[mode] = true },
+		DisableMode: func(mode ansi.Mode) {
+			delete(s.mouseModes, mode)
+			if !s.mouseReportingLocked() {
+				s.mouseButton = vt.MouseNone
+			}
+		},
+	})
 	go s.forwardTerminalInput()
 	go s.readProcessOutput()
 	go s.waitProcess()
@@ -212,6 +225,66 @@ func (s *Session) Resize(width, height int) error {
 	}
 	s.stateMu.Unlock()
 	return s.proc.Resize(width, height)
+}
+
+// MouseReporting reports whether the remote application requested mouse input.
+func (s *Session) MouseReporting() bool {
+	s.screenMu.Lock()
+	defer s.screenMu.Unlock()
+	return s.mouseReportingLocked()
+}
+func (s *Session) mouseReportingLocked() bool {
+	return s.mouseModes[ansi.ModeMouseX10] || s.mouseModes[ansi.ModeMouseNormal] ||
+		s.mouseModes[ansi.ModeMouseHighlight] || s.mouseModes[ansi.ModeMouseButtonEvent] || s.mouseModes[ansi.ModeMouseAnyEvent]
+}
+
+// SendMouse consumes events only while the remote application requests them.
+// Encode the legacy release correctly and respect click/drag/motion modes.
+func (s *Session) SendMouse(event vt.Mouse) bool {
+	s.screenMu.Lock()
+	defer s.screenMu.Unlock()
+	if !s.mouseReportingLocked() {
+		return false
+	}
+	mouse := event.Mouse()
+	if mouse.X < 0 || mouse.Y < 0 || mouse.X >= s.emu.Width() || mouse.Y >= s.emu.Height() {
+		return true
+	}
+	_, motion := event.(vt.MouseMotion)
+	_, release := event.(vt.MouseRelease)
+	_, click := event.(vt.MouseClick)
+	_, wheel := event.(vt.MouseWheel)
+	if click && mouse.Button != vt.MouseNone {
+		s.mouseButton = mouse.Button
+	}
+	if motion || release {
+		if mouse.Button == vt.MouseNone {
+			mouse.Button = s.mouseButton
+		}
+	}
+	if release {
+		s.mouseButton = vt.MouseNone
+	}
+	if motion && !(s.mouseModes[ansi.ModeMouseAnyEvent] || (s.mouseModes[ansi.ModeMouseButtonEvent] && mouse.Button != vt.MouseNone)) {
+		return true
+	}
+	if release && !(s.mouseModes[ansi.ModeMouseNormal] || s.mouseModes[ansi.ModeMouseHighlight] || s.mouseModes[ansi.ModeMouseButtonEvent] || s.mouseModes[ansi.ModeMouseAnyEvent]) {
+		return true
+	}
+	if !motion && !release && !click && !wheel {
+		return true
+	}
+	sgr := s.mouseModes[ansi.ModeMouseExtSgr]
+	if !sgr && release {
+		mouse.Button = vt.MouseNone
+	}
+	code := ansi.EncodeMouseButton(mouse.Button, motion, mouse.Mod.Contains(vt.ModShift), mouse.Mod.Contains(vt.ModAlt), mouse.Mod.Contains(vt.ModCtrl))
+	if sgr {
+		s.emu.SendText(ansi.MouseSgr(code, mouse.X, mouse.Y, release))
+	} else if mouse.X < 223 && mouse.Y < 223 {
+		s.emu.SendText(string([]byte{27, '[', 'M', code + 32, byte(mouse.X + 33), byte(mouse.Y + 33)}))
+	}
+	return true
 }
 
 func (s *Session) SendKey(key vt.KeyPressEvent) {

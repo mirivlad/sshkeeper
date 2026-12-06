@@ -9,7 +9,9 @@ import (
 	"testing"
 	"time"
 
+	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/charmbracelet/x/vt"
 )
 
 type fakeProcess struct {
@@ -273,4 +275,33 @@ func TestSessionDoesNotInterceptScrollInAltScreen(t *testing.T) {
 	if session.Scroll(3) {
 		t.Fatal("local scrollback intercepted alternate-screen application")
 	}
+}
+
+func TestRemoteMouseModesAndLegacyRelease(t *testing.T) {
+	proc := newFakeProcess()
+	session := New("mouse", proc, 160, 40)
+	t.Cleanup(func() { _ = session.Close() })
+	mouse := uv.Mouse{X: 4, Y: 3, Button: vt.MouseLeft}
+	if session.SendMouse(vt.MouseClick(mouse)) {
+		t.Fatal("shell mouse stolen")
+	}
+	proc.feed("\x1b[?1000;1006h")
+	waitUntil(t, session.MouseReporting)
+	session.SendMouse(vt.MouseClick(mouse))
+	session.SendMouse(vt.MouseMotion(mouse)) // click-only mode: no motion
+	mouse.Button = vt.MouseNone
+	session.SendMouse(vt.MouseRelease(mouse))
+	waitUntil(t, func() bool { return proc.inputString() == "\x1b[<0;5;4M\x1b[<0;5;4m" })
+	proc.feed("\x1b[?1000;1006l")
+	waitUntil(t, func() bool { return !session.MouseReporting() })
+	if session.SendMouse(vt.MouseClick(mouse)) {
+		t.Fatal("mouse did not return to shell")
+	}
+	proc.feed("\x1b[?1000h")
+	waitUntil(t, session.MouseReporting)
+	mouse.X, mouse.Y, mouse.Button = 120, 4, vt.MouseLeft
+	session.SendMouse(vt.MouseClick(mouse))
+	session.SendMouse(vt.MouseRelease(mouse))
+	want := "\x1b[<0;5;4M\x1b[<0;5;4m" + string([]byte{27, '[', 'M', 32, 153, 37, 27, '[', 'M', 35, 153, 37})
+	waitUntil(t, func() bool { return proc.inputString() == want })
 }
