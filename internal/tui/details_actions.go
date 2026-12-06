@@ -58,12 +58,16 @@ func (m *tuiModel) profileActions(server *model.Server) []profileAction {
 			actions[0].hint = ""
 			var rows []profileAction
 			for i, s := range m.managedFor(server) {
-				n := i + 1
+				n := sessionTabNumber(s, i)
 				label := i18n.Tf("Session %d: open", "Сессия %d: открыть", n)
 				if s.Dead {
 					label = i18n.Tf("Session %d: error (%s)", "Сессия %d: ошибка (%s)", n, s.ExitStatus)
 				}
-				rows = append(rows, profileAction{id: "mux_attach", sessionID: s.ID, label: label})
+				actionID := "mux_attach"
+				if s.Dead {
+					actionID = "mux_log"
+				}
+				rows = append(rows, profileAction{id: actionID, sessionID: s.ID, label: label})
 				if !s.Dead {
 					mark := "[ ]"
 					if s.Keep {
@@ -198,6 +202,11 @@ func (m *tuiModel) updateDetailActions(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.detailAction++
 		m.clampDetailAction(server)
 		return m, nil
+	case tea.KeySpace:
+		if modernSidebar() && len(actions) > 0 && actions[m.detailAction].id == "mux_keep" {
+			return m.runDetailAction(server, actions[m.detailAction])
+		}
+		return m, nil
 	case tea.KeyEnter:
 		if len(actions) == 0 {
 			return m, nil
@@ -219,11 +228,16 @@ func (m *tuiModel) updateDetailActions(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m *tuiModel) runDetailAction(server *model.Server, action profileAction) (tea.Model, tea.Cmd) {
-	if modernSidebar() && action.id != "tunnel-start" && action.id != "tunnel-stop" && action.id != "tunnel-connect" {
+	if modernSidebar() && action.id != "tunnel-start" && action.id != "tunnel-stop" && action.id != "tunnel-connect" && action.id != "mux_keep" {
 		m.dashboardFocus = 0
 	}
 	switch action.id {
+	case "mux_log":
+		return m.openMuxDiagnostic(action.sessionID)
 	case "mux_attach":
+		if s, ok := m.managedSessionByID(action.sessionID); ok && s.Dead {
+			return m.openMuxDiagnostic(s.ID)
+		}
 		m.result = &TUIResult{Action: "mux_attach", SessionID: action.sessionID, Server: server}
 		return m, tea.Quit
 	case "mux_reconnect":

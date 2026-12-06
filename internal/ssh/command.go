@@ -93,6 +93,9 @@ func ConnectResolved(cfg *config.Config, server *model.Server, resolve ProfileRe
 // Encrypted keys are loaded into a private agent instead of inserting a PTY
 // for the passphrase. Password authentication retains a byte-transparent PTY.
 func ConnectNativeResolved(cfg *config.Config, server *model.Server, resolve ProfileResolver, getVault VaultFunc) error {
+	return ConnectNativeDebugResolved(cfg, server, resolve, getVault, false)
+}
+func ConnectNativeDebugResolved(cfg *config.Config, server *model.Server, resolve ProfileResolver, getVault VaultFunc, debug bool) error {
 	if err := EnsureSSHBinary(cfg.SSH.Binary); err != nil {
 		return err
 	}
@@ -105,6 +108,9 @@ func ConnectNativeResolved(cfg *config.Config, server *model.Server, resolve Pro
 	}
 	defer invocation.Cleanup()
 	args := append([]string(nil), invocation.Args...)
+	if debug {
+		args = append([]string{"-v"}, args...)
+	}
 	if strings.TrimSpace(server.StartupCommand) != "" {
 		args = append(args, server.StartupCommand)
 	}

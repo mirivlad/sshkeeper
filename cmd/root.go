@@ -42,6 +42,19 @@ to launch SSH sessions using the system OpenSSH client.`, `sshkeeper — кон�
 }
 
 func Execute() {
+	if len(os.Args) == 4 && os.Args[1] == "__mux-detach" {
+		(&mux.Manager{Socket: os.Args[2]}).DetachFailed(os.Args[3])
+		return
+	}
+	if len(os.Args) == 6 && os.Args[1] == "__mux-nav" {
+		manager := &mux.Manager{Socket: os.Args[2]}
+		if err := manager.Navigate(os.Args[3], os.Args[4], os.Args[5]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+
 	if len(os.Args) == 3 && (os.Args[1] == "__native-session" || os.Args[1] == "__mux-session") {
 		if err := runNativeChild(os.Args[2], os.Args[1] == "__native-session"); err != nil {
 			fmt.Fprintln(os.Stderr, err)

@@ -6,11 +6,12 @@ import (
 	"os"
 )
 
-func launchManagedSession(manager *mux.Manager, alias string) (string, error) {
+func launchManagedSession(manager *mux.Manager, alias string, debug bool) (string, error) {
 	req, err := nativeRequest(alias)
 	if err != nil {
 		return "", err
 	}
+	req.Debug = debug
 	exe, err := os.Executable()
 	if err != nil {
 		return "", err

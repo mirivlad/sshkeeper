@@ -180,6 +180,7 @@ func runTUI() error {
 	tui.ManagedSessions = nil
 	tui.SetManagedKeep = nil
 	tui.CloseManagedSession = nil
+	tui.ManagedFailureLog = nil
 	tui.OpenNativeSession = func(string) (*native.Session, error) { return nil, native.ErrUnavailable }
 	if mux.Available() && os.Getenv("SSHKEEPER_TERMINAL") != "current" {
 		manager = mux.New(cfg.DataDir)
@@ -187,6 +188,7 @@ func runTUI() error {
 		tui.ManagedSessions = manager.List
 		tui.SetManagedKeep = manager.SetKeep
 		tui.CloseManagedSession = manager.Close
+		tui.ManagedFailureLog = manager.FailureLog
 	}
 
 	tui.StopBackgroundTunnels = func(alias string) error {
@@ -248,6 +250,7 @@ func runTUI() error {
 
 	// Run TUI in a loop — if user requests connect, handle it and restart TUI
 	var state tui.State
+	var failureID string
 	if manager == nil && os.Getenv("SSHKEEPER_TERMINAL") != "current" {
 		state.Notice = tr("tmux 3.3+ required for multiple sessions; using direct SSH.", "Для нескольких сессий нужен tmux 3.3+; используется прямой SSH.")
 	}
@@ -255,11 +258,24 @@ func runTUI() error {
 		m := tui.New(servers)
 		m.Restore(state)
 		if manager != nil {
+			if err := manager.EnsureTabs(); err != nil {
+				return err
+			}
 			items, listErr := manager.List()
 			if listErr != nil {
 				return listErr
 			}
 			m.SetManagedSessions(items)
+			if failureID != "" {
+				for _, s := range items {
+					if s.ID == failureID && s.Dead {
+						log, err := manager.FailureLog(s.ID)
+						m.ShowMuxFailure(s, log, err)
+						break
+					}
+				}
+				failureID = ""
+			}
 		}
 		state = tui.State{}
 		p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion())
@@ -275,17 +291,35 @@ func runTUI() error {
 		// Check if TUI requested a connect action
 		result := m.Result()
 		state = m.State()
-		if manager != nil && result != nil && (result.Action == "mux_open" || result.Action == "mux_attach" || result.Action == "mux_reconnect") {
+		if manager != nil && result != nil && (result.Action == "mux_open" || result.Action == "mux_attach" || result.Action == "mux_reconnect" || result.Action == "mux_reconnect_debug") {
 			id := result.SessionID
 			var actionErr error
-			if result.Action == "mux_reconnect" {
+			if result.Action == "mux_reconnect" || result.Action == "mux_reconnect_debug" {
 				actionErr = manager.Close(id)
 			}
 			if actionErr == nil && result.Action != "mux_attach" {
-				id, actionErr = launchManagedSession(manager, result.Server.Alias)
+				id, actionErr = launchManagedSession(manager, result.Server.Alias, result.Action == "mux_reconnect_debug")
 			}
 			if actionErr == nil {
-				actionErr = manager.Attach(id)
+				before, _ := manager.List()
+				if s, err := manager.Find(id); err == nil && s.Dead {
+					failureID = id
+				} else {
+					actionErr = manager.Attach(id)
+				}
+				after, _ := manager.List()
+				oldDead := map[string]bool{}
+				for _, s := range before {
+					if s.Dead {
+						oldDead[s.ID] = true
+					}
+				}
+				for _, s := range after {
+					if s.Dead && (!oldDead[s.ID] || s.ID == id) {
+						failureID = s.ID
+						break
+					}
+				}
 			}
 			if actionErr != nil {
 				state.Notice = actionErr.Error()

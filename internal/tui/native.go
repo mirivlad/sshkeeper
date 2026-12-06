@@ -76,11 +76,18 @@ func (m *tuiModel) managedOpen(server *model.Server) (tea.Model, tea.Cmd) {
 type managedChangedMsg struct{ err error }
 
 func (m *tuiModel) confirmManagedClose(id, alias string) {
+	title := i18n.T("Close SSH session?", "Закрыть SSH-сессию?")
+	consequence := i18n.T("The remote connection will be terminated.", "Удалённое соединение будет завершено.")
+	verb := i18n.T("Close", "Закрыть")
+	if s, ok := m.managedSessionByID(id); ok && s.Dead {
+		title = i18n.T("Delete failed session?", "Удалить завершённую сессию?")
+		consequence = i18n.T("The saved diagnostic output will be removed.", "Сохранённый диагностический вывод будет удалён.")
+		verb = i18n.T("Delete", "Удалить")
+	}
 	m.beginConfirm(confirmState{
-		title:       i18n.T("Close SSH session?", "Закрыть SSH-сессию?"),
+		title:       title,
 		target:      alias,
-		consequence: i18n.T("The remote connection will be terminated.", "Удалённое соединение будет завершено."),
-		verb:        i18n.T("Close", "Закрыть"), parent: m.screen,
+		consequence: consequence, verb: verb, parent: m.screen,
 		action: func() tea.Cmd { return func() tea.Msg { return managedChangedMsg{err: CloseManagedSession(id)} } },
 	})
 }

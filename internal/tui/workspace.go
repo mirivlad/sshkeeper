@@ -898,21 +898,9 @@ func (m *tuiModel) updateDashboardMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		}
 	}
 	if modernSidebar() {
-		if event.Y == 2 && event.Action == tea.MouseActionPress && event.Button == tea.MouseButtonLeft {
-			if event.X < lineWidth(nativeMenuLabel()) {
-				m.openManageMenu("add")
-				return m, nil
-			}
-			start := lineWidth(nativeMenuLabel()) + 2
-			if event.X >= start && event.X < start+lineWidth(nativeSearchLabel()) {
-				return m.startFilter()
-			}
-			start += lineWidth(nativeSearchLabel()) + 2
-			if managedMode() && event.X >= start && event.X < start+lineWidth(managedSessionsLabel()) {
-				m.managerParent = screenList
-				m.sessionScreen = newSessionScreenModel(m.width, m.height)
-				m.screen = screenSessionManager
-				return m, m.sessionScreen.loadSessions()
+		if event.Action == tea.MouseActionPress && event.Button == tea.MouseButtonLeft {
+			if handled, cmd := m.dashboardHeaderMouse(event.X, event.Y); handled {
+				return m, cmd
 			}
 		}
 		if m.dashboardHasSidebar() && event.X > max(1, m.width-1)*62/100 && event.Y >= m.dashboardBodyTop(max(1, m.width-1)) && event.IsWheel() {

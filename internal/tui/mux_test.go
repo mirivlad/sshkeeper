@@ -1,6 +1,7 @@
 package tui
 
 import (
+	tea "github.com/charmbracelet/bubbletea"
 	"strings"
 	"testing"
 
@@ -60,5 +61,72 @@ func TestManagedSidebarSessionActions(t *testing.T) {
 	m.update(connectRequestMsg{server: server})
 	if m.Result() == nil || m.Result().Action != "mux_open" {
 		t.Fatal("new connection did not use mux")
+	}
+}
+
+func TestManagedKeyboardNavigation(t *testing.T) {
+	old := ManagedSessions
+	oldLog := ManagedFailureLog
+	t.Cleanup(func() { ManagedSessions = old; ManagedFailureLog = oldLog })
+	items := []mux.Session{{ID: "one", Alias: "web", ProfileID: 5, Tab: 1}, {ID: "two", Alias: "web", ProfileID: 5, Tab: 2}, {ID: "dead", Alias: "web", ProfileID: 5, Tab: 3, Dead: true, ExitStatus: "255"}}
+	ManagedSessions = func() ([]mux.Session, error) { return items, nil }
+	ManagedFailureLog = func(string) (string, error) { return "Connection closed\nPane is dead (status 255)", nil }
+	server := &model.Server{ID: 5, Alias: "web", Host: "localhost", Port: 22, AuthMethod: model.AuthAgent}
+	makeModel := func() *tuiModel {
+		m := New([]*model.Server{server})
+		m.width, m.height = 120, 40
+		m.SetManagedSessions(items)
+		return m
+	}
+	m := makeModel()
+	for _, want := range []int{1, 2, 3, 0} {
+		m.updateList(tea.KeyMsg{Type: tea.KeyTab})
+		if m.dashboardFocus != want {
+			t.Fatalf("Tab focus %d want %d", m.dashboardFocus, want)
+		}
+	}
+	m.updateList(tea.KeyMsg{Type: tea.KeyShiftTab})
+	if m.dashboardFocus != 3 {
+		t.Fatal("reverse navigation")
+	}
+	m.updateList(tea.KeyMsg{Type: tea.KeyRight})
+	m.updateList(tea.KeyMsg{Type: tea.KeyEnter})
+	if m.screen != screenSearch {
+		t.Fatal("keyboard search inaccessible")
+	}
+	m = makeModel()
+	m.updateList(tea.KeyMsg{Type: tea.KeyShiftTab})
+	m.updateList(tea.KeyMsg{Type: tea.KeyRight})
+	m.updateList(tea.KeyMsg{Type: tea.KeyRight})
+	m.updateList(tea.KeyMsg{Type: tea.KeyEnter})
+	if m.screen != screenSessionManager {
+		t.Fatal("keyboard sessions inaccessible")
+	}
+	m = makeModel()
+	m.updateList(tea.KeyMsg{Type: tea.KeyTab})
+	m.updateList(tea.KeyMsg{Type: tea.KeyTab})
+	m.updateList(tea.KeyMsg{Type: tea.KeyRight})
+	m.updateList(tea.KeyMsg{Type: tea.KeyRight})
+	m.updateList(tea.KeyMsg{Type: tea.KeyEnter})
+	if m.Result() == nil || m.Result().SessionID != "two" {
+		t.Fatal("keyboard tab target incorrect")
+	}
+	m = makeModel()
+	v := ansi.Strip(m.View())
+	if !strings.Contains(v, "[1 web]") || !strings.Contains(v, "[2 web]") || strings.Contains(v, "[3 web]") {
+		t.Fatal("tabs not shown correctly")
+	}
+	_, cmd := m.openMuxDiagnostic("dead")
+	if cmd == nil || m.screen != screenMuxDiagnostic {
+		t.Fatal("failed session did not open diagnostic")
+	}
+	m.update(cmd())
+	v = ansi.Strip(m.View())
+	if !strings.Contains(v, "Connection closed") || strings.Contains(v, "Pane is dead") || !strings.Contains(v, "255") {
+		t.Fatalf("bad diagnostic view: %s", v)
+	}
+	m.updateMuxDiagnostic(tea.KeyMsg{Type: tea.KeyEnter})
+	if m.Result() == nil || m.Result().Action != "mux_reconnect" || m.Result().SessionID != "dead" {
+		t.Fatal("reconnect action incorrect")
 	}
 }

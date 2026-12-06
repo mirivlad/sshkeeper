@@ -7,6 +7,7 @@ import (
 	"github.com/charmbracelet/bubbles/list"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/mirivlad/sshkeeper/internal/i18n"
+	"github.com/mirivlad/sshkeeper/internal/mux"
 	sessionpkg "github.com/mirivlad/sshkeeper/internal/session"
 )
 
@@ -78,7 +79,7 @@ func listAllSessions() ([]sessionpkg.Window, error) {
 	}
 	var windows []sessionpkg.Window
 	for i, s := range items {
-		windows = append(windows, sessionpkg.Window{ID: s.ID, Index: i + 1, ServerAlias: s.Alias, StartedAt: s.StartedAt, Managed: true, Keep: s.Keep, Dead: s.Dead, ExitStatus: s.ExitStatus})
+		windows = append(windows, sessionpkg.Window{ID: s.ID, Index: sessionTabNumber(s, i), ServerAlias: s.Alias, StartedAt: s.StartedAt, Managed: true, Keep: s.Keep, Dead: s.Dead, ExitStatus: s.ExitStatus})
 	}
 	// Existing optional legacy tmux sessions remain accessible, without changing their lifetime.
 	if old, err := sessionpkg.List(); err == nil {
@@ -141,9 +142,17 @@ func (m *sessionScreenModel) View() string {
 		}
 		return renderPaddedPanel(width, height, lines)
 	}
+	active, failed := 0, 0
+	for _, s := range m.sessions {
+		if s.Dead {
+			failed++
+		} else {
+			active++
+		}
+	}
 	return renderScreenShell(screenShell{
 		breadcrumb:   i18n.T("Sessions", "Сессии"),
-		status:       i18n.Tf("%d active · tmux", "Активных: %d · tmux", len(m.sessions)),
+		status:       i18n.Tf("%d active · %d failed", "Активных: %d · ошибок: %d", active, failed),
 		notification: notification,
 		width:        m.width,
 		height:       m.height,
@@ -163,4 +172,11 @@ type sessionsLoadedMsg struct {
 	sessions []sessionpkg.Window
 	err      error
 	closed   bool
+}
+
+func sessionTabNumber(s mux.Session, i int) int {
+	if s.Tab > 0 {
+		return s.Tab
+	}
+	return i + 1
 }

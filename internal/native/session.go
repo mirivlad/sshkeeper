@@ -19,6 +19,7 @@ import (
 var ErrUnavailable = errors.New("no supported local terminal launcher")
 
 type Request struct {
+	Debug    bool
 	SSH      config.SSHConfig
 	Target   *model.Server
 	Profiles map[int64]*model.Server

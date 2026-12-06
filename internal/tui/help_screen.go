@@ -55,7 +55,7 @@ func newHelpScreenModel(w, h int) *helpScreenModel {
 	if managedMode() {
 		// In the experimental multiplexer, legacy workspace key bindings do
 		// not exist. The prefix is configurable using SSHKEEPER_PREFIX.
-		items = append(append(append([]list.Item{}, items[:3]...), helpScreenItem{key: "Ctrl+] 0", action: i18n.T("Return to manager (default prefix)", "Вернуться в менеджер (префикс по умолчанию)")}, helpScreenItem{key: "Ctrl+] [", action: i18n.T("Session scrollback (default prefix)", "История сессии (префикс по умолчанию)")}), items[10:]...)
+		items = append(append(append([]list.Item{}, items[:3]...), helpScreenItem{key: "Ctrl+B 0", action: i18n.T("Return to manager (default prefix)", "Вернуться в менеджер (префикс по умолчанию)")}, helpScreenItem{key: "Ctrl+B [", action: i18n.T("Session scrollback (default prefix)", "История сессии (префикс по умолчанию)")}), items[10:]...)
 	}
 	l := list.New(items, helpScreenDelegate{}, w, h-4)
 	l.Title = i18n.T("sshkeeper — Quick Help", "sshkeeper — Краткая справка")

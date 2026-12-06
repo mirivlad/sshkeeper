@@ -17,6 +17,19 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	if len(os.Args) == 4 && os.Args[1] == "__mux-detach" {
+		(&Manager{Socket: os.Args[2]}).DetachFailed(os.Args[3])
+		os.Exit(0)
+	}
+	if len(os.Args) == 6 && os.Args[1] == "__mux-nav" {
+		manager := &Manager{Socket: os.Args[2]}
+		if err := manager.Navigate(os.Args[3], os.Args[4], os.Args[5]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+
 	if len(os.Args) == 3 && os.Args[1] == "__mux-session" {
 		req, conn, err := native.Receive(os.Args[2])
 		if err != nil {
@@ -195,7 +208,7 @@ func TestManagedAttachDetach(t *testing.T) {
 		out, _ := m.run("list-clients", "-F", "#{session_name}")
 		return strings.Contains(out, id)
 	})
-	if _, err = tty.Write([]byte{0x1d, '0'}); err != nil {
+	if _, err = tty.Write([]byte{0x02, '0'}); err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
@@ -273,4 +286,139 @@ func TestManagedMidnightCommanderF10(t *testing.T) {
 		t.Fatal("F10 did not exit MC")
 	}
 	waitFor(t, func() bool { items, err := m.List(); return err == nil && len(items) == 0 })
+}
+
+func TestManagedTabNavigation(t *testing.T) {
+	t.Setenv("SSHKEEPER_PREFIX", "C-b")
+	m := newTestManager(t)
+	a := launchFixture(t, m, "first-server", "")
+	b := launchFixture(t, m, "second-server", "")
+	failed := launchFixture(t, m, "failed-server", "fail")
+	waitFor(t, func() bool { s, err := m.Find(failed); return err == nil && s.Dead })
+	if err := m.EnsureTabs(); err != nil {
+		t.Fatal(err)
+	}
+	sa, err := m.Find(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sb, err := m.Find(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sa.Tab != 1 || sb.Tab != 2 {
+		t.Fatalf("bad tab numbering: %d %d", sa.Tab, sb.Tab)
+	}
+	format, err := m.run("show-option", "-v", "-t", a, "status-format[0]")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rendered, err := m.run("display-message", "-p", "-t", a+":0", format)
+	t.Logf("status: %q", rendered)
+	if err != nil || !strings.Contains(rendered, "1 first-server") || !strings.Contains(rendered, "2 second-server") || strings.Contains(rendered, "failed-server") || strings.Index(rendered, "1 first-server") > strings.Index(rendered, "2 second-server") || !strings.Contains(rendered, "colour114") {
+		t.Fatalf("bad tab bar: %q %v", rendered, err)
+	}
+	cmd := m.command("attach-session", "-t", a)
+	cmd.Env = append(cmd.Env, "TERM=xterm-256color")
+	tty, err := pty.StartWithSize(cmd, &pty.Winsize{Rows: 28, Cols: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tty.Close()
+	defer cmd.Process.Kill()
+	go func() {
+		buf := make([]byte, 8192)
+		for {
+			if _, err := tty.Read(buf); err != nil {
+				return
+			}
+		}
+	}()
+	attached := func(id string) bool { out, _ := m.run("list-clients", "-F", "#{session_name}"); return out == id }
+	waitFor(t, func() bool { return attached(a) })
+	if _, err = tty.Write([]byte{2, '2'}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return attached(b) })
+	if _, err = tty.Write([]byte("\x02\x1b[D")); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return attached(a) })
+	if _, err = tty.Write([]byte("\x02\x1b[C")); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return attached(b) })
+	// Dead slot is skipped and retains its separate diagnostic output.
+	if _, err = tty.Write([]byte{2, '3'}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if !attached(b) {
+		t.Fatal("dead pane was selected")
+	}
+	if _, err = tty.Write([]byte{2, '0'}); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("detach failed")
+	}
+	for _, id := range []string{a, b} {
+		out, err := m.run("capture-pane", "-p", "-t", id+":0")
+		if err != nil || !strings.Contains(out, "FIXTURE_READY") {
+			t.Fatalf("session lost: %s %v", out, err)
+		}
+	}
+	log, err := m.FailureLog(failed)
+	if err != nil || !strings.Contains(log, "FIXTURE_ERROR") {
+		t.Fatalf("diagnostic missing: %q %v", log, err)
+	}
+}
+
+func TestManagedFailureReturnsToManager(t *testing.T) {
+	m := newTestManager(t)
+	id := launchFixture(t, m, "unexpected", "")
+	cmd := m.command("attach-session", "-t", id)
+	cmd.Env = append(cmd.Env, "TERM=xterm-256color")
+	tty, err := pty.StartWithSize(cmd, &pty.Winsize{Rows: 28, Cols: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tty.Close()
+	defer cmd.Process.Kill()
+	go func() {
+		buf := make([]byte, 8192)
+		for {
+			if _, err := tty.Read(buf); err != nil {
+				return
+			}
+		}
+	}()
+	waitFor(t, func() bool { out, _ := m.run("list-clients", "-F", "#{session_name}"); return out == id })
+	// Kill only our isolated fixture child to exercise unexpected termination,
+	// where the normal RecordExit path cannot run.
+	pid, err := m.run("display-message", "-p", "-t", id+":0", "#{pane_pid}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = exec.Command("kill", "-KILL", pid).Run(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("failed session trapped the client")
+	}
+	waitFor(t, func() bool { s, err := m.Find(id); return err == nil && s.Dead })
+	if _, err = m.FailureLog(id); err != nil {
+		t.Fatal(err)
+	}
 }

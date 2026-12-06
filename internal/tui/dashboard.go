@@ -100,11 +100,10 @@ func (m *tuiModel) renderDashboardHeader(width int) string {
 	}
 	header := renderAppHeader(width, i18n.T("Servers", "Серверы"), status) + "\n"
 	if modernSidebar() {
-		line := brandStyle.Render(nativeMenuLabel()) + "  " + brandStyle.Render(nativeSearchLabel())
 		if managedMode() {
-			line += "  " + brandStyle.Render(managedSessionsLabel()) + fmt.Sprintf(" (%d)", len(m.runtime.managed))
+			header = m.renderManagedTabs(width) + "\n" + header
 		}
-		header += fitLine(line, width) + "\n"
+		header += m.renderHeaderControls(width) + "\n"
 	}
 	return header
 }

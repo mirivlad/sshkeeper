@@ -84,7 +84,7 @@ func runNativeChild(socket string, hold bool) error {
 		}
 		return "", fmt.Errorf("secret missing for %s", alias)
 	}
-	err = ssh.ConnectNativeResolved(&config.Config{SSH: request.SSH}, request.Target, resolve, secret)
+	err = ssh.ConnectNativeDebugResolved(&config.Config{SSH: request.SSH}, request.Target, resolve, secret, request.Debug)
 	if err != nil && hold {
 		fmt.Fprintln(os.Stderr, err)
 		fmt.Fprint(os.Stderr, "Press Enter to close / Нажмите Enter для закрытия: ")

@@ -263,6 +263,7 @@ const (
 	screenSettings
 	screenSettingsMenu
 	screenSync
+	screenMuxDiagnostic
 )
 
 type confirmChoice int
@@ -334,7 +335,10 @@ type tuiModel struct {
 	workspaceLastClickY  int
 	workspaceLastClickID string
 	workspaceClickCount  int
-	dashboardFocus       int // 0 = server list, 1 = selected-profile actions
+	dashboardFocus       int // 0 = servers, 1 = sidebar, 2 = tabs, 3 = header
+	dashboardTab         int
+	dashboardHeader      int
+	diagnostic           *muxDiagnostic
 	detailAction         int
 	pendingTunnelConnect string
 	testing              map[string]bool
@@ -598,12 +602,21 @@ func (m *tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case runtimeTickMsg:
 		return m, tea.Batch(m.loadRuntimeCmd(), runtimeTickCmd())
 
+	case muxDiagnosticLoaded:
+		if m.diagnostic != nil && m.diagnostic.session.ID == msg.id {
+			m.diagnostic.log = msg.log
+			m.diagnostic.err = msg.err
+		}
+		return m, nil
 	case managedChangedMsg:
 		if m.confirm != nil && m.confirm.pending {
 			m.finishConfirm()
 		}
 		if msg.err != nil {
 			m.err = msg.err
+		} else if m.screen == screenMuxDiagnostic {
+			m.screen = screenList
+			m.diagnostic = nil
 		}
 		if m.screen == screenSessionManager && m.sessionScreen != nil {
 			return m, tea.Batch(m.loadRuntimeCmd(), m.sessionScreen.loadSessions())
@@ -1048,6 +1061,8 @@ func (m *tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			switch m.screen {
 			case screenConfirm:
 				return m.clickConfirm(msg)
+			case screenMuxDiagnostic:
+				return m.diagnosticMouse(msg)
 			case screenManageMenu:
 				if m.manageMenu != nil && m.manageMenu.clickAction(msg) {
 					return m.updateManageMenu(tea.KeyMsg{Type: tea.KeyEnter})
@@ -1133,6 +1148,8 @@ func (m *tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.updateForwardForm(msg)
 		case screenSessionManager:
 			return m.updateSessionManager(msg)
+		case screenMuxDiagnostic:
+			return m.updateMuxDiagnostic(msg)
 		case screenTunnelManager:
 			return m.updateTunnelManager(msg)
 		case screenConfirm:
@@ -1152,6 +1169,11 @@ func (m *tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *tuiModel) updateList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if modernSidebar() {
+		if handled, cmd := m.dashboardNavigation(msg); handled {
+			return m, cmd
+		}
+	}
 	if m.dashboardFocus == 1 {
 		return m.updateDetailActions(msg)
 	}
@@ -1978,6 +2000,8 @@ func (m *tuiModel) View() string {
 			b.WriteString(m.forwardForm.View())
 		}
 
+	case screenMuxDiagnostic:
+		b.WriteString(m.viewMuxDiagnostic())
 	case screenSessionManager:
 		if m.sessionScreen != nil {
 			b.WriteString(m.sessionScreen.View())
@@ -2441,6 +2465,9 @@ func (m *tuiModel) updateSessionManager(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			if selected := m.sessionScreen.selected(); selected != nil {
 				action := "session_attach"
 				if selected.Managed {
+					if selected.Dead {
+						return m.openMuxDiagnostic(selected.ID)
+					}
 					action = "mux_attach"
 				}
 				m.result = &TUIResult{Action: action, SessionID: selected.ID}
@@ -3227,7 +3254,7 @@ func (m *tuiModel) renderListHelp(selectedCount int, hasBackgroundResult bool) s
 
 func (m *tuiModel) listHelpItems(selectedCount int, hasBackgroundResult bool) []helpItem {
 	if modernSidebar() && m.screen != screenSearch {
-		return []helpItem{{Key: "Tab", Action: i18n.T("sidebar", "сайдбар")}, {Key: "↑/↓", Action: i18n.T("navigate", "навигация")}, {Key: "Enter", Action: i18n.T("open", "открыть")}, {Key: "?", Action: i18n.T("help", "справка")}, {Key: "q", Action: i18n.T("quit", "выход")}}
+		return []helpItem{{Key: "Tab/Shift+Tab", Action: i18n.T("focus", "фокус")}, {Key: "←↑↓→", Action: i18n.T("navigate", "навигация")}, {Key: "m / /", Action: i18n.T("menu / search", "меню / поиск")}, {Key: "Enter", Action: i18n.T("open", "открыть")}, {Key: "?", Action: i18n.T("help", "справка")}, {Key: "q", Action: i18n.T("quit", "выход")}}
 	}
 	if len(m.servers) == 0 {
 		return []helpItem{

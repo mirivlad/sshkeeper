@@ -77,18 +77,18 @@ Add-WindowsCapability -Online -Name OpenSSH.Client~~~~0.0.1.0
 
 ### Install from release
 
-The experimental release is v0.8.14-new-arc. It is not marked as the latest stable release.
+The experimental release is v0.8.15-new-arc. It is not marked as the latest stable release.
 
 Debian/Ubuntu (amd64):
 
 ```bash
-sudo apt install ./sshkeeper_0.8.14-new-arc-1_amd64.deb
+sudo apt install ./sshkeeper_0.8.15-new-arc-1_amd64.deb
 ```
 
 Fedora/RHEL-family (x86_64):
 
 ```bash
-sudo dnf install ./sshkeeper-0.8.14-new-arc-1.x86_64.rpm
+sudo dnf install ./sshkeeper-0.8.15-new-arc-1.x86_64.rpm
 ```
 
 `arm64`/`aarch64` packages are published alongside the x86_64 builds. Native
@@ -108,8 +108,8 @@ sshkeeper --version
 The traditional tar.gz archive remains available too:
 
 ```bash
-tar -xzf sshkeeper_v0.8.14-new-arc_linux_amd64.tar.gz
-sudo install -m 0755 sshkeeper_v0.8.14-new-arc_linux_amd64/sshkeeper /usr/local/bin/sshkeeper
+tar -xzf sshkeeper_v0.8.15-new-arc_linux_amd64.tar.gz
+sudo install -m 0755 sshkeeper_v0.8.15-new-arc_linux_amd64/sshkeeper /usr/local/bin/sshkeeper
 sshkeeper
 ```
 
@@ -272,13 +272,19 @@ the embedded x/vt renderer. The existing user tmux configuration is not loaded.
   is separate, including multiple sessions for the same profile.
 - The full terminal is handed to the session. The manager's mouse-enabled
   sidebar is only shown on its own screen.
-- **Ctrl+] then 0** (or **Ctrl+] then m**) returns to the dashboard without
+- **Ctrl+B then 0** (or **Ctrl+B then m**) returns to the dashboard without
   disconnecting. Choose an existing session there to resume it. Double the
-  prefix to send it to the application. Ctrl+] then [ opens tmux scrollback.
+  prefix to send it to the application. Ctrl+B then [ opens tmux scrollback.
+  The tab bar appears at the top of both screens. Ctrl+B then 1–9 selects a
+  numbered session; Ctrl+B then Left/Right cycles through live sessions.
+  On the dashboard, Tab/Shift+Tab cycles through servers, sidebar, tabs and
+  menu/search/sessions; arrows select an item and Enter activates it.
+  The tabs are clickable in the dashboard only, so SSH retains native mouse
+  selection when the remote application is not requesting mouse reporting.
   Set SSHKEEPER_PREFIX to a tmux key name (e.g. C-b) to override the prefix.
 - The sidebar lists sessions with open, close, and **Keep session N** actions.
   The per-session keep flag defaults to off. A clean remote exit removes that
-  session. A failed connection retains its output with open/reconnect/close.
+  session. A failed connection opens a separate diagnostic screen with its exit code, output, normal or verbose SSH (-v) reconnect, and delete/back actions. Failed connections are excluded from active tabs and counters.
 - On orderly manager exit, unmarked sessions and failed panes close; marked
   sessions remain live. Restarting the manager discovers the same sessions.
   Abrupt process termination leaves sessions recoverable. Background tunnels
