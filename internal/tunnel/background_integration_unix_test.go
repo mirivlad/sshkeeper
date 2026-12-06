@@ -231,6 +231,15 @@ func testEncryptedRoute(t *testing.T, hops int, encryptedTarget bool) {
 			t.Fatalf("foreground route: %s", output)
 		}
 	}
+	// The native path must support clean exit and immediate reconnect using
+	// freshly prepared agents and routes, not only a single SSH invocation.
+	target.StartupCommand = "exit"
+	for attempt := 1; attempt <= 3; attempt++ {
+		if err := keeperSSH.ConnectNativeResolved(cfg, target, resolve, getVault); err != nil {
+			t.Fatalf("native reconnect %d: %v", attempt, err)
+		}
+	}
+	target.StartupCommand = ""
 	state, err := StartResolvedWithVault(cfg, target,
 		[]*model.Forward{{
 			ID: 1, Type: model.ForwardLocal, Enabled: true,
