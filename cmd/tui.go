@@ -251,6 +251,8 @@ func runTUI() error {
 	// Run TUI in a loop — if user requests connect, handle it and restart TUI
 	var state tui.State
 	var failureID string
+	screen := &managedScreen{File: os.Stdout}
+	defer screen.restore()
 	if manager == nil && os.Getenv("SSHKEEPER_TERMINAL") != "current" {
 		state.Notice = tr("tmux 3.3+ required for multiple sessions; using direct SSH.", "Для нескольких сессий нужен tmux 3.3+; используется прямой SSH.")
 	}
@@ -278,7 +280,12 @@ func runTUI() error {
 			}
 		}
 		state = tui.State{}
-		p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion())
+		opts := []tea.ProgramOption{tea.WithAltScreen(), tea.WithMouseCellMotion()}
+		if manager != nil {
+			screen.result = m.Result
+			opts = append(opts, tea.WithOutput(screen))
+		}
+		p := tea.NewProgram(m, opts...)
 		// Background work (sync saves the vault) must not print over the TUI.
 		vault.Progress = io.Discard
 		_, err := p.Run()
@@ -291,7 +298,7 @@ func runTUI() error {
 		// Check if TUI requested a connect action
 		result := m.Result()
 		state = m.State()
-		if manager != nil && result != nil && (result.Action == "mux_open" || result.Action == "mux_attach" || result.Action == "mux_reconnect" || result.Action == "mux_reconnect_debug") {
+		if manager != nil && managedAction(result) {
 			id := result.SessionID
 			var actionErr error
 			if result.Action == "mux_reconnect" || result.Action == "mux_reconnect_debug" {

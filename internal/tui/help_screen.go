@@ -53,9 +53,11 @@ func newHelpScreenModel(w, h int) *helpScreenModel {
 	}
 
 	if managedMode() {
-		// In the experimental multiplexer, legacy workspace key bindings do
-		// not exist. The prefix is configurable using SSHKEEPER_PREFIX.
-		items = append(append(append([]list.Item{}, items[:3]...), helpScreenItem{key: "Ctrl+B 0", action: i18n.T("Return to manager (default prefix)", "Вернуться в менеджер (префикс по умолчанию)")}, helpScreenItem{key: "Ctrl+B [", action: i18n.T("Session scrollback (default prefix)", "История сессии (префикс по умолчанию)")}), items[10:]...)
+		keys := items[:3:3]
+		for _, row := range managedHelpKeys() {
+			keys = append(keys, helpScreenItem{key: row[0], action: row[1]})
+		}
+		items = append(keys, items[10:]...)
 	}
 	l := list.New(items, helpScreenDelegate{}, w, h-4)
 	l.Title = i18n.T("sshkeeper — Quick Help", "sshkeeper — Краткая справка")
@@ -201,7 +203,37 @@ func (m *fullHelpModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+func managedHelpKeys() [][2]string {
+	return [][2]string{
+		{"Ctrl+G", i18n.T("Show commands for the next key, Esc cancels", "Команда следующей клавишей, Esc отменяет")},
+		{"Ctrl+G 0", i18n.T("Servers, keep SSH running", "К серверам без отключения")},
+		{"Ctrl+G 1…9 ←/→", i18n.T("Select or cycle tabs", "Выбрать или переключить вкладку")},
+		{"Ctrl+G w", i18n.T("Close current session with confirmation", "Закрыть сессию с подтверждением")},
+		{"Ctrl+G n", i18n.T("SSH: choose server. Dashboard: connect", "В SSH выбрать сервер, в списке подключиться")},
+		{"Ctrl+G Space", i18n.T("Open menu", "Открыть меню")},
+		{"Ctrl+G g", i18n.T("Dashboard: tags", "В списке серверов открыть теги")},
+		{"Ctrl+G c / v", i18n.T("Copy selection / paste clipboard", "Копировать выделение / вставить")},
+		{"Ctrl+G Ctrl+G", i18n.T("Send Ctrl+G to SSH", "Передать Ctrl+G в SSH")},
+		{"Ctrl+G [", i18n.T("Scrollback, Esc to resume", "История, Esc для возврата")},
+		{"Ctrl+G Shift+M", i18n.T("Toggle mouse capture", "Переключить захват мыши")},
+		{"Middle click", i18n.T("Paste PRIMARY selection", "Вставить выделение PRIMARY")},
+		{"Alt+C Ctrl+Ins", i18n.T("Copy selection", "Копировать выделение")},
+		{"Alt+V Shift+Ins", i18n.T("Paste clipboard (tmux over SSH)", "Вставить из буфера обмена (по SSH — из tmux)")},
+		{"Shift+drag", i18n.T("Select in outer terminal", "Выделить во внешнем терминале")},
+		{"Enter / Ctrl+G ]", i18n.T("Copy selection / paste tmux buffer", "Копировать выделение / вставить из tmux")},
+	}
+}
+
 func (m *fullHelpModel) View() string {
+	workspace := [][2]string{
+		{"Alt+←/→", i18n.T("Previous / next workspace tab", "Предыдущая / следующая вкладка")},
+		{"Alt+0", i18n.T("Return to Servers", "Вернуться к серверам")},
+		{"Alt+1…9", i18n.T("Jump to SSH tab", "Перейти к SSH-вкладке")},
+		{"Alt+W", i18n.T("Close current SSH tab", "Закрыть текущую SSH-вкладку")},
+	}
+	if managedMode() {
+		workspace = managedHelpKeys()
+	}
 	sections := []struct {
 		title string
 		rows  [][2]string
@@ -244,14 +276,10 @@ func (m *fullHelpModel) View() string {
 			{"m", i18n.T("Manage global entities", "Управление общими разделами")},
 			{"q", i18n.T("Quit", "Выйти")},
 		}},
-		{i18n.T("Session Workspace", "Рабочее пространство сессий"), [][2]string{
-			{"Alt+←/→", i18n.T("Previous / next workspace tab", "Предыдущая / следующая вкладка")},
-			{"Alt+0", i18n.T("Return to Servers", "Вернуться к серверам")},
-			{"Alt+1…9", i18n.T("Jump to SSH tab", "Перейти к SSH-вкладке")},
-			{"Alt+W", i18n.T("Close current SSH tab", "Закрыть текущую SSH-вкладку")},
+		{i18n.T("Session Workspace", "Рабочее пространство сессий"), append(workspace, [][2]string{
 			{"Tab", i18n.T("Dashboard: focus right-side profile actions", "Главный экран: фокус правой панели действий")},
 			{"Mouse", i18n.T("Wheel navigation and clickable server/tab selection", "Колесо и выбор серверов/вкладок кликом")},
-		}},
+		}...)},
 		{i18n.T("Server actions (Ctrl+X)", "Действия с сервером (Ctrl+X)"), [][2]string{
 			{i18n.T("Connect", "Подключиться"), i18n.T("Open an embedded workspace SSH tab", "Открыть встроенную SSH-вкладку workspace")},
 			{i18n.T("Port-forward rules", "Правила проброса портов"), i18n.T("Add / edit / enable / delete saved rules", "Добавить / изменить / включить / удалить сохранённые правила")},

@@ -29,7 +29,7 @@ port forwarding management.
 - **Routes / ProxyJump** — ordered bastion chains with stable references to sshkeeper profiles; profile renames do not break routes.
 - **Port forwarding** — named local/remote/SOCKS forwards with type selector, validation, and OpenSSH preview.
 - **Tunnel management** — start/stop/list background tunnels, PID tracking, runtime state.
-- **Managed SSH sessions (new-arc)** — isolated tmux terminal engine, per-session retention, and a clickable TUI sidebar.
+- **Managed SSH sessions** — isolated tmux terminal engine, per-session retention, and a clickable TUI sidebar.
 - **Keep on exit** — preserve selected SSH sessions without keeping the manager open.
 - **Tunnel vs Forward** — clear separation: forward = saved rule, tunnel = running SSH process.
 - First-class groups, multi-select tags, command templates, search by metadata/routes/forward ports, and OpenSSH config generation.
@@ -77,18 +77,18 @@ Add-WindowsCapability -Online -Name OpenSSH.Client~~~~0.0.1.0
 
 ### Install from release
 
-The experimental release is v0.8.15-new-arc. It is not marked as the latest stable release.
+The stable release is [v0.9.0](https://github.com/mirivlad/sshkeeper/releases/tag/v0.9.0).
 
 Debian/Ubuntu (amd64):
 
 ```bash
-sudo apt install ./sshkeeper_0.8.15-new-arc-1_amd64.deb
+sudo apt install ./sshkeeper_0.9.0-1_amd64.deb
 ```
 
 Fedora/RHEL-family (x86_64):
 
 ```bash
-sudo dnf install ./sshkeeper-0.8.15-new-arc-1.x86_64.rpm
+sudo dnf install ./sshkeeper-0.9.0-1.x86_64.rpm
 ```
 
 `arm64`/`aarch64` packages are published alongside the x86_64 builds. Native
@@ -108,8 +108,8 @@ sshkeeper --version
 The traditional tar.gz archive remains available too:
 
 ```bash
-tar -xzf sshkeeper_v0.8.15-new-arc_linux_amd64.tar.gz
-sudo install -m 0755 sshkeeper_v0.8.15-new-arc_linux_amd64/sshkeeper /usr/local/bin/sshkeeper
+tar -xzf sshkeeper_v0.9.0_linux_amd64.tar.gz
+sudo install -m 0755 sshkeeper_v0.9.0_linux_amd64/sshkeeper /usr/local/bin/sshkeeper
 sshkeeper
 ```
 
@@ -261,7 +261,7 @@ In add/edit forms:
 | Enter | Move to action / activate |
 | Esc | Back |
 
-## Managed SSH sessions (experimental new-arc branch)
+## Managed SSH sessions
 
 SSHKeeper remains a console application and works on headless Linux/macOS.
 Its TUI is the manager, while an isolated tmux 3.3+ server is the terminal
@@ -272,16 +272,18 @@ the embedded x/vt renderer. The existing user tmux configuration is not loaded.
   is separate, including multiple sessions for the same profile.
 - The full terminal is handed to the session. The manager's mouse-enabled
   sidebar is only shown on its own screen.
-- **Ctrl+B then 0** (or **Ctrl+B then m**) returns to the dashboard without
-  disconnecting. Choose an existing session there to resume it. Double the
-  prefix to send it to the application. Ctrl+B then [ opens tmux scrollback.
-  The tab bar appears at the top of both screens. Ctrl+B then 1–9 selects a
-  numbered session; Ctrl+B then Left/Right cycles through live sessions.
-  On the dashboard, Tab/Shift+Tab cycles through servers, sidebar, tabs and
-  menu/search/sessions; arrows select an item and Enter activates it.
-  The tabs are clickable in the dashboard only, so SSH retains native mouse
-  selection when the remote application is not requesting mouse reporting.
-  Set SSHKEEPER_PREFIX to a tmux key name (e.g. C-b) to override the prefix.
+- Press **Ctrl+G**, release it and press one command key. The footer
+  shows available commands. **Esc** cancels. **0** returns to Servers
+  without disconnecting, **1–9** selects a session and **←/→** cycles
+  through tabs including Servers. **Space** opens the current menu.
+  On Servers, **n** connects to the selected server and **g** opens tags.
+  Tab/Shift+Tab moves focus between dashboard controls.
+- In SSH, after **Ctrl+G**, **w** closes with confirmation, **n** returns
+  to server selection, **c** copies the selection, **v** pastes and **[**
+  opens history. Press **Ctrl+G** twice to send it to the remote program.
+  Click **[Session]** for the session menu. Numbered SSH tabs are clickable
+  with tmux 3.4 or newer. SSHKEEPER_PREFIX overrides the prefix inside
+  SSH only (tmux key name, e.g. C-b).
 - The sidebar lists sessions with open, close, and **Keep session N** actions.
   The per-session keep flag defaults to off. A clean remote exit removes that
   session. A failed connection opens a separate diagnostic screen with its exit code, output, normal or verbose SSH (-v) reconnect, and delete/back actions. Failed connections are excluded from active tabs and counters.
@@ -291,9 +293,25 @@ the embedded x/vt renderer. The existing user tmux configuration is not loaded.
   are independent. Legacy optional tmux sessions remain accessible in Sessions.
 - Session secrets pass through the existing one-use owner-only Unix socket;
   no master password or SSH credential is put into command arguments or files.
-- Native mouse handling is not forced by tmux. Remote full-screen applications
-  may request mouse reporting. Scrollback belongs to tmux, and native
-  clipboard/context-menu behavior still depends on the enclosing terminal.
+- Wheel up reviews the current pane’s history (100,000 lines for new sessions).
+  Scroll back to the bottom or press **Esc** to resume input. Mouse-aware
+  remote programs receive their own clicks and wheel events.
+- For native selection, hold **Shift** while dragging and use the enclosing
+  terminal’s copy shortcut. **Ctrl+G then Shift+M** toggles mouse capture
+  for the current attachment if the terminal has no Shift override.
+- Drag without Shift to select across scrollback. A double-click selects a
+  word and a triple-click selects a line. On local X11 (xclip or xsel) or
+  Wayland (wl-copy and wl-paste), middle-click pastes the PRIMARY selection.
+  Dragging leaves the regular clipboard intact.
+- **Alt+C** or **Ctrl+Insert** copies the selection and returns to input.
+  **Alt+V** or **Shift+Insert** pastes the regular clipboard. Enter and
+  right-click also copy. The terminal must pass the shortcut through.
+  Xfce Terminal may intercept Ctrl+Insert or paste PRIMARY on Shift+Insert.
+- When SSHKeeper itself runs over SSH, Ctrl+G then v or Alt+V pastes the last explicit tmux
+  copy. A forwarded middle click pastes the latest selection separately.
+  Terminals that handle middle click themselves paste their own selection.
+  Copying to the client depends on OSC 52 support. Use the terminal’s own
+  paste command to insert text from other applications on the client.
 
 Linux packages depend on tmux 3.3+. On macOS install it (e.g. brew install tmux).
 On Windows, older/missing tmux or with SSHKEEPER_TERMINAL=current, SSH runs

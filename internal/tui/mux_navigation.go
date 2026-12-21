@@ -74,6 +74,41 @@ func (m *tuiModel) renderHeaderControls(width int) string {
 	}
 	return navLine(m.headerLabels(), selected, width)
 }
+
+// The dashboard is slot zero. Session numbers can have gaps after a close.
+func (m *tuiModel) managedShortcut(msg tea.KeyMsg) tea.Cmd {
+	if msg.Paste || msg.Alt {
+		return nil
+	}
+	switch strings.ToLower(msg.String()) {
+	case "left":
+		return m.activateTab(len(m.liveManaged()))
+	case "right":
+		return m.activateTab(1)
+	case " ", "m":
+		return m.activateHeader(0)
+	case "n":
+		if item, ok := m.selectedServerItem(); ok {
+			return func() tea.Msg { return connectRequestMsg{server: item.server} }
+		}
+	case "g":
+		m.managerParent = screenList
+		m.screen = screenTags
+		return m.loadTagsCmd()
+	case "0":
+		return m.activateTab(0)
+	default:
+		if len(msg.Runes) == 1 && msg.Runes[0] >= '1' && msg.Runes[0] <= '9' {
+			for i, session := range m.liveManaged() {
+				if sessionTabNumber(session, i) == int(msg.Runes[0]-'0') {
+					return m.activateTab(i + 1)
+				}
+			}
+		}
+	}
+	return nil
+}
+
 func (m *tuiModel) activateTab(i int) tea.Cmd {
 	m.dashboardFocus = 0
 	if i == 0 {

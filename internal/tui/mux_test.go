@@ -130,3 +130,37 @@ func TestManagedKeyboardNavigation(t *testing.T) {
 		t.Fatal("reconnect action incorrect")
 	}
 }
+
+func TestManagedPrefixNavigationFromDashboard(t *testing.T) {
+	old := ManagedSessions
+	t.Cleanup(func() { ManagedSessions = old })
+	items := []mux.Session{{ID: "first", Tab: 1}, {ID: "dead", Tab: 2, Dead: true}, {ID: "last", Tab: 4}}
+	ManagedSessions = func() ([]mux.Session, error) { return items, nil }
+	for _, tc := range []struct {
+		key           tea.KeyType
+		digit, target string
+	}{
+		{tea.KeyLeft, "", "last"}, {tea.KeyRight, "", "first"},
+		{tea.KeyRunes, "4", "last"}, {tea.KeyRunes, "1", "first"},
+		{tea.KeyRunes, "2", ""}, {tea.KeyRunes, "0", ""}, {tea.KeyEsc, "", ""},
+	} {
+		m := New(nil)
+		m.width, m.height = 120, 40
+		m.SetManagedSessions(items)
+		m.update(tea.KeyMsg{Type: tea.KeyCtrlG})
+		if !m.dashboardPrefix || !strings.Contains(ansi.Strip(m.View()), "CONTROL") {
+			t.Fatal("missing controls")
+		}
+		m.update(tea.KeyMsg{Type: tc.key, Runes: []rune(tc.digit)})
+		if m.dashboardPrefix {
+			t.Fatal("prefix should apply to one key")
+		}
+		got := ""
+		if result := m.Result(); result != nil {
+			got = result.SessionID
+		}
+		if got != tc.target {
+			t.Fatalf("Ctrl+G %v%s: got %q want %q", tc.key, tc.digit, got, tc.target)
+		}
+	}
+}

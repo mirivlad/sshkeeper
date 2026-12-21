@@ -8,7 +8,6 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
-	"github.com/mirivlad/sshkeeper/internal/i18n"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,6 +16,10 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/mirivlad/sshkeeper/internal/i18n"
 )
 
 type Session struct {
@@ -40,7 +43,7 @@ func New(dataDir string) *Manager {
 	sum := sha256.Sum256([]byte(abs))
 	prefix := os.Getenv("SSHKEEPER_PREFIX")
 	if prefix == "" {
-		prefix = "C-b"
+		prefix = "C-g"
 	}
 	return &Manager{Socket: "sshkeeper-new-arc-" + hex.EncodeToString(sum[:8]), Prefix: prefix}
 }
@@ -109,7 +112,8 @@ func (m *Manager) Launch(id, alias string, profileID int64, executable, socket s
 	}
 	// screen-256color has broad remote terminfo availability and supports
 	// the capabilities used by tmux. Keep the system's outer TERM untouched.
-	args := []string{"start-server", ";", "set-option", "-g", "default-terminal", "screen-256color", ";", "new-session", "-d", "-s", id, "-n", title, "-c", cwd}
+	args := []string{"start-server", ";", "set-option", "-g", "default-terminal", "screen-256color", ";",
+		"set-option", "-g", "history-limit", "100000", ";", "new-session", "-d", "-s", id, "-n", title, "-c", cwd}
 	// tmux server may outlive the invoking shell; refresh relevant environment
 	// for every launch, including an explicitly absent agent socket.
 	for _, key := range []string{"PATH", "HOME", "SSH_AUTH_SOCK", "SSH_AGENT_PID", "LANG", "LC_ALL", "LC_CTYPE", "XDG_CONFIG_HOME", "XDG_RUNTIME_DIR", "TMPDIR", "DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS", "SSH_ASKPASS", "SSH_ASKPASS_REQUIRE"} {
@@ -134,7 +138,6 @@ func (m *Manager) Launch(id, alias string, profileID int64, executable, socket s
 		{"set-option", "-t", target(id), "@sk_alias", base64.RawStdEncoding.EncodeToString([]byte(alias))},
 		{"set-option", "-t", target(id), "@sk_profile", strconv.FormatInt(profileID, 10)},
 		{"set-option", "-t", target(id), "@sk_keep", "0"},
-		{"set-option", "-t", target(id), "mouse", "off"},
 		{"set-option", "-t", target(id), "status", "on"},
 		{"set-option", "-t", target(id), "detach-on-destroy", "on"},
 		{"set-option", "-t", target(id), "prefix", m.Prefix},
@@ -165,6 +168,15 @@ func (m *Manager) configureKeys(id string) error {
 		return shellQuote(strings.ReplaceAll(exe, "#", "##")) + " __mux-nav " + shellQuote(m.Socket) + " #{q:client_name} #{q:session_name} " + direction
 	}
 
+	closePrompt := i18n.T("Close SSH session? (y/n)", "Закрыть SSH-сессию? (y/n)")
+	clip := clipboardTools()
+	// Named buffers are separate from tmux's automatic copy history.
+	// Over SSH the manager cannot read the client's local clipboard.
+	primaryWrite, primaryPaste := "tmux load-buffer -b sk-primary -", "paste-buffer -p -b sk-primary"
+	if clip.primary != "" {
+		primaryWrite, primaryPaste = clip.primary, pasteCommand(clip.readPrimary)
+	}
+	paste := pasteCommand(clip.readClipboard)
 	commands := [][]string{
 		{"set-option", "-g", "prefix", m.Prefix},
 		{"set-option", "-t", target(id), "prefix", m.Prefix},
@@ -174,17 +186,143 @@ func (m *Manager) configureKeys(id string) error {
 		{"bind-key", "-T", "prefix", "0", "detach-client"},
 		{"bind-key", "-T", "prefix", "m", "detach-client"},
 		{"bind-key", "-T", "prefix", "[", "copy-mode"},
+		{"bind-key", "-T", "prefix", "M", "set-option", "mouse"},
+		{"bind-key", "-T", "prefix", "]", "paste-buffer", "-p"},
+		{"bind-key", "-T", "root", "MouseDown1StatusLeft", "detach-client"},
+		{"bind-key", "-T", "root", "MouseDown1Status", "run-shell", "-b", nav("#{q:mouse_status_range}")},
+		{"bind-key", "-T", "prefix", "n", "detach-client"},
+		{"bind-key", "-T", "prefix", "w", "confirm-before", "-p", closePrompt, "kill-session"},
+		{"bind-key", "-T", "prefix", "c", "if-shell", "-F", "#{selection_present}", "send-keys -X copy-pipe-and-cancel"},
+		{"bind-key", "-T", "prefix", "v", "if-shell", "-F", "#{pane_in_mode}", "send-keys -X cancel ; " + paste, paste},
+		{"bind-key", "-T", "prefix", "Escape", "switch-client", "-T", "root"},
+		// Bubble Tea owns the shared alternate screen. tmux repaints every
+		// row on attach, and must not blank it or restore the shell on detach.
+		{"set-option", "-s", "terminal-overrides[100]", `*:smcup@:rmcup@:clear=\E[H`},
+		{"set-option", "-s", "set-clipboard", "external"},
+		{"set-option", "-s", "copy-command", clip.copy},
+	}
+	for _, key := range []string{"M-v", "S-IC"} {
+		commands = append(commands, []string{"bind-key", "-T", "root", key, paste})
+	}
+	menu := []string{"display-menu", "-x", "R", "-y", "1",
+		i18n.T("Servers", "Серверы"), "0", "detach-client",
+		i18n.T("Scrollback", "История"), "[", "copy-mode",
+		i18n.T("Toggle mouse capture", "Переключить захват мыши"), "M", "set-option mouse",
+		i18n.T("Paste tmux buffer", "Вставить из буфера tmux"), "]", "paste-buffer -p",
+		i18n.T("Close session", "Закрыть сессию"), "x", "confirm-before -p " + tmuxQuote(closePrompt) + " kill-session",
+	}
+	commands = append(commands,
+		append([]string{"bind-key", "-T", "root", "MouseUp1StatusRight"}, menu...),
+		append([]string{"bind-key", "-T", "prefix", "Space"}, menu...))
+	// pipe-no-clear sends only to PRIMARY, without creating an automatic
+	// tmux buffer or emitting OSC 52 on every selection.
+	selectText := func(action string) string {
+		return "send-keys -X " + action + " ; send-keys -X pipe-no-clear " + tmuxQuote(primaryWrite)
+	}
+	// Mouse-aware applications own the pane. Otherwise use tmux's per-pane
+	// history, never send wheel events as arrow keys to an interactive shell.
+	for _, binding := range []struct{ key, action string }{
+		{"WheelUpPane", `if-shell -F "#{history_size}" "copy-mode -e ; send-keys -X -N 3 scroll-up"`},
+		{"MouseDrag1Pane", "copy-mode -M"},
+		{"MouseDown2Pane", primaryPaste},
+		{"DoubleClick1Pane", "copy-mode -H ; " + selectText("select-word")},
+		{"TripleClick1Pane", "copy-mode -H ; " + selectText("select-line")},
+	} {
+		commands = append(commands, []string{"bind-key", "-T", "root", binding.key, "if-shell", "-F", "#{||:#{pane_in_mode},#{mouse_any_flag}}", "send-keys -M", binding.action})
+	}
+	// tmux 3.5a keeps the edge-scroll timer running after stop-selection.
+	// Move the cursor one row inward without the original mouse event.
+	// The selection endpoints are frozen, so this does not change the text.
+	endDrag := selectText("stop-selection") +
+		` ; if-shell -F "#{==:#{copy_cursor_y},0}" 'run-shell -C "send-keys -X cursor-down"'` +
+		` ; if-shell -F "#{==:#{copy_cursor_y},#{e|-:#{pane_height},1}}" 'run-shell -C "send-keys -X cursor-up"'`
+	for _, table := range []string{"copy-mode", "copy-mode-vi"} {
+		for _, binding := range []struct{ key, action string }{
+			{"MouseDragEnd1Pane", endDrag},
+			{"DoubleClick1Pane", selectText("select-word")},
+			{"TripleClick1Pane", selectText("select-line")},
+			{"MouseDown2Pane", "send-keys -X cancel ; " + primaryPaste},
+			{"M-v", "send-keys -X cancel ; " + paste},
+			{"S-IC", "send-keys -X cancel ; " + paste},
+		} {
+			commands = append(commands, []string{"bind-key", "-T", table, binding.key, "if-shell", "-F", "#{pane_in_mode}", binding.action})
+		}
+		for _, key := range []string{"MouseDown3Pane", "Enter", "M-c", "C-IC"} {
+			commands = append(commands, []string{"bind-key", "-T", table, key, "send-keys", "-X", "copy-pipe-and-cancel"})
+		}
+		// Reset bindings left by earlier builds on retained tmux servers.
+		commands = append(commands,
+			[]string{"unbind-key", "-T", table, "C-S-c"},
+			[]string{"bind-key", "-T", table, "C-c", "send-keys", "-X", "cancel"})
+		// Xfce Terminal can paste PRIMARY itself. It sends only a button
+		// release followed by the paste, which copy mode would otherwise eat.
+		for _, key := range []string{"MouseUp2Pane", "Escape"} {
+			commands = append(commands, []string{"bind-key", "-T", table, key, "send-keys", "-X", "cancel"})
+		}
 	}
 	for _, key := range []string{"1", "2", "3", "4", "5", "6", "7", "8", "9", "Left", "Right"} {
 		commands = append(commands, []string{"bind-key", "-T", "prefix", key, "run-shell", "-b", nav(key)})
 	}
-	for _, args := range commands {
-		if _, err := m.run(args...); err != nil {
-			return err
+	// Send the key table as one tmux command list on each attach.
+	var args []string
+	for _, command := range commands {
+		if len(args) > 0 {
+			args = append(args, ";")
+		}
+		args = append(args, command...)
+	}
+	_, err = m.run(args...)
+	return err
+}
+
+// Read the current clipboard from stdin, never through an argument. Keep
+// the paste targeted at the original pane even if focus changes.
+func pasteCommand(read string) string {
+	if read == "" {
+		return "paste-buffer -p"
+	}
+	return "run-shell " + tmuxQuote(read+" | tmux load-buffer -b sk-#{pane_id}-$$ - && tmux paste-buffer -d -p -b sk-#{pane_id}-$$ -t #{pane_id}")
+}
+
+type clipboardCommands struct {
+	copy, readClipboard  string
+	primary, readPrimary string
+}
+
+func clipboardTools() clipboardCommands {
+	if os.Getenv("SSH_CONNECTION") != "" {
+		return clipboardCommands{}
+	}
+	if runtime.GOOS == "darwin" {
+		return clipboardCommands{copy: "pbcopy", readClipboard: "pbpaste"}
+	}
+	if os.Getenv("WAYLAND_DISPLAY") != "" {
+		_, writeErr := exec.LookPath("wl-copy")
+		_, readErr := exec.LookPath("wl-paste")
+		if writeErr == nil && readErr == nil {
+			return clipboardCommands{
+				copy: "wl-copy", readClipboard: "wl-paste --no-newline",
+				primary: "wl-copy --primary", readPrimary: "wl-paste --primary --no-newline",
+			}
 		}
 	}
-	return nil
+	if os.Getenv("DISPLAY") != "" {
+		if _, err := exec.LookPath("xclip"); err == nil {
+			return clipboardCommands{
+				copy: "xclip -selection clipboard -in >/dev/null", readClipboard: "xclip -selection clipboard -out",
+				primary: "xclip -selection primary -in >/dev/null", readPrimary: "xclip -selection primary -out",
+			}
+		}
+		if _, err := exec.LookPath("xsel"); err == nil {
+			return clipboardCommands{
+				copy: "xsel --clipboard --input", readClipboard: "xsel --clipboard --output",
+				primary: "xsel --primary --input", readPrimary: "xsel --primary --output",
+			}
+		}
+	}
+	return clipboardCommands{}
 }
+
 func (m *Manager) List() ([]Session, error) {
 	// A missing isolated server simply means no sessions are running.
 	var out string
@@ -284,8 +422,10 @@ func (m *Manager) Attach(id string) error {
 		return err
 	}
 	cmd := m.command("attach-session", "-t", target(id))
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	err := cmd.Run()
+	// tmux paints through the tty on stdin. Its stdout/stderr contain
+	// client diagnostics, including the successful "[detached ...]" banner.
+	cmd.Stdin = os.Stdin
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		if items, listErr := m.List(); listErr == nil {
 			found := false
@@ -297,6 +437,9 @@ func (m *Manager) Attach(id string) error {
 			if !found {
 				return nil
 			}
+		}
+		if message := strings.TrimSpace(string(out)); message != "" {
+			return fmt.Errorf("tmux: %s: %w", message, err)
 		}
 	}
 	return err
@@ -392,8 +535,29 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", "'"+string(rune(34))+"'"+string(rune(34))+"'") + "'"
 }
 
+func (m *Manager) PrefixLabel() string {
+	if len(m.Prefix) == 3 && strings.HasPrefix(m.Prefix, "C-") {
+		return "Ctrl+" + strings.ToUpper(m.Prefix[2:])
+	}
+	return m.Prefix
+}
+
+func (m *Manager) footer(accent string) string {
+	prefix := strings.ReplaceAll(m.PrefixLabel(), "#", "##")
+	normal := "#[" + accent + "] " + prefix + " #[default]" + i18n.T("controls · wheel history · middle click paste", "управление · колесо история · СКМ вставка")
+	history := "#[" + accent + "] " + prefix + " #[default]" + i18n.T("controls · Enter copy · Esc live", "управление · Enter копия · Esc к вводу")
+	label := "#[reverse,bold] " + i18n.T("CONTROL", "УПРАВЛЕНИЕ") + " #[default] "
+	short := i18n.T("0–9 ←→ tabs · W close · C/V · Esc", "0–9 ←→ вкладки · W закрыть · C/V · Esc")
+	control := i18n.T("0 servers · 1–9 ←→ tabs · W close · C/V copy/paste · Esc", "0 серверы · 1–9 ←→ вкладки · W закрыть · C/V копия/вставка · Esc")
+	// Expand styles inside conditional branches without splitting at commas.
+	escape := func(text string) string { return strings.ReplaceAll(text, ",", "#,") }
+	wide := i18n.T("0 servers · 1–9 ←→ tabs · W close · C/V copy/paste · Space menu · Esc", "0 серверы · 1–9 ←→ вкладки · W закрыть · C/V копия/вставка · Пробел меню · Esc")
+	keys := "#{?#{e|<:#{pane_width},82}," + short + ",#{?#{e|<:#{pane_width},98}," + control + "," + wide + "}}"
+	return "#{?client_prefix," + escape(label) + keys + ",#{?pane_in_mode," + escape(history) + "," + escape(normal) + "}} "
+}
+
 // EnsureTabs assigns stable numbers (including restored pre-0.8.15 sessions)
-// and configures the native tmux status line, without enabling mouse capture.
+// and configures the clickable tmux status line.
 func (m *Manager) EnsureTabs() error {
 	exe, err := os.Executable()
 	if err != nil {
@@ -435,9 +599,7 @@ func (m *Manager) EnsureTabs() error {
 			}
 			return r
 		}, s.Alias)
-		if len([]rune(title)) > 24 {
-			title = string([]rune(title)[:24]) + "…"
-		}
+		title = ansi.Truncate(title, 24, "…")
 		if _, err = m.run("set-option", "-t", s.ID, "@sk_title", title); err != nil {
 			if _, findErr := m.Find(s.ID); findErr != nil {
 				continue
@@ -446,22 +608,41 @@ func (m *Manager) EnsureTabs() error {
 		}
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].Tab < items[j].Tab })
+	// Match the dashboard's tab positions and adaptive amber palette.
+	inactive, active := "fg=colour130,bold", "fg=colour235,bg=colour254,bold"
+	if lipgloss.HasDarkBackground() {
+		inactive, active = "fg=colour214,bold", "fg=colour252,bg=colour236,bold"
+	}
+	if os.Getenv("NO_COLOR") != "" {
+		inactive, active = "default", "reverse"
+	}
 	for _, s := range items {
-		format := "#[align=left]#[fg=colour250,bg=colour238] 0 " + i18n.T("Servers", "Серверы") + " #[default] "
+		format := "#[align=left,range=left," + inactive + "][0 " + i18n.T("Servers", "Серверы") + "]#[norange,default]  #[list=on]#[list=left-marker]<#[list=right-marker]>#[list=on]"
 		for _, tab := range items {
-			style := "#[fg=colour250#,bg=colour238]"
+			style := "#[" + strings.ReplaceAll(inactive, ",", "#,") + "]"
 			if tab.ID == s.ID {
-				style = "#[fg=colour16#,bg=colour114]"
+				style = "#[list=focus]#[" + strings.ReplaceAll(active, ",", "#,") + "]"
 			}
-			format += fmt.Sprintf("#{S:#{?#{&&:#{==:#{@sk_tab},%d},#{&&:#{==:#{pane_dead},0},#{==:#{@sk_exit_status},}}},%s #{@sk_tab} #{@sk_title} #[default] ,}}", tab.Tab, style)
+			// tmux 3.3 supports the menu and dashboard ranges. Custom
+			// ranges for numbered tabs were added in 3.4.
+			slot := fmt.Sprintf("#{==:#{@sk_tab},%d}", tab.Tab)
+			live := "#{&&:#{==:#{pane_dead},0},#{==:#{@sk_exit_status},}}"
+			hit := fmt.Sprintf("#{?#{>=:#{version},3.4},#[range=user|%d],}", tab.Tab)
+			label := style + hit + "[#{@sk_tab} #{@sk_title}]#[norange#,default]  #[list=on]"
+			format += "#{S:#{?#{&&:" + slot + "," + live + "}," + label + ",}}"
 		}
+		format += "#[nolist,align=right,range=right," + inactive + "][" + i18n.T("Session", "Сессия") + "]#[norange,default]"
 		commands := [][]string{
 			{"set-option", "-t", s.ID, "prefix", m.Prefix},
 			{"set-option", "-t", s.ID, "status", "on"},
+			{"set-option", "-t", s.ID, "mouse", "on"},
 			{"set-option", "-t", s.ID, "status-position", "top"},
-			{"set-option", "-t", s.ID, "status-style", "bg=colour236,fg=colour250"},
+			{"set-option", "-t", s.ID, "status-style", "default"},
 			{"set-option", "-t", s.ID, "status-interval", "1"},
 			{"set-option", "-t", s.ID, "status-format[0]", format},
+			{"set-window-option", "-t", s.ID + ":0", "pane-active-border-style", "default"},
+			{"set-window-option", "-t", s.ID + ":0", "pane-border-format", m.footer(inactive)},
+			{"set-window-option", "-t", s.ID + ":0", "pane-border-status", "bottom"},
 			{"set-hook", "-t", s.ID, "pane-died", "run-shell -b " + tmuxQuote(shellQuote(exe)+" __mux-detach "+shellQuote(m.Socket)+" "+s.ID)},
 		}
 		for _, args := range commands {
@@ -519,17 +700,18 @@ func (m *Manager) Navigate(client, current, direction string) error {
 	}
 	next := -1
 	switch direction {
-	case "Left":
-		if index < 0 {
-			next = len(live) - 1
-		} else {
-			next = (index - 1 + len(live)) % len(live)
+	case "Left", "Right":
+		if (direction == "Left" && index == 0) || (direction == "Right" && index == len(live)-1) {
+			_, err := m.run("detach-client", "-t", client)
+			return err
 		}
-	case "Right":
-		next = (index + 1) % len(live)
+		next = index + 1
+		if direction == "Left" {
+			next = index - 1
+		}
 	default:
 		n, err := strconv.Atoi(direction)
-		if err != nil || n < 1 || n > 9 {
+		if err != nil || n < 1 {
 			return fmt.Errorf("invalid tab")
 		}
 		for i, s := range live {

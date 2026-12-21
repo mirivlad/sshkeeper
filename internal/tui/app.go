@@ -335,6 +335,7 @@ type tuiModel struct {
 	workspaceLastClickY  int
 	workspaceLastClickID string
 	workspaceClickCount  int
+	dashboardPrefix      bool
 	dashboardFocus       int // 0 = servers, 1 = sidebar, 2 = tabs, 3 = header
 	dashboardTab         int
 	dashboardHeader      int
@@ -1057,6 +1058,7 @@ func (m *tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.MouseMsg:
+		m.dashboardPrefix = false
 		if modernSidebar() {
 			switch m.screen {
 			case screenConfirm:
@@ -1088,7 +1090,17 @@ func (m *tuiModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.workspaceActive > 0 {
 			return m.updateWorkspaceKey(msg)
 		}
-		if m.workspaceShortcut(msg) {
+		if managedMode() && m.screen == screenList {
+			if m.dashboardPrefix {
+				m.dashboardPrefix = false
+				return m, m.managedShortcut(msg)
+			}
+			if msg.Type == tea.KeyCtrlG {
+				m.dashboardPrefix = true
+				return m, nil
+			}
+		}
+		if !managedMode() && m.workspaceShortcut(msg) {
 			return m, nil
 		}
 		if m.err != nil || m.success != "" || m.warning != "" {
@@ -3244,6 +3256,13 @@ func (m *tuiModel) renderListHelp(selectedCount int, hasBackgroundResult bool) s
 	if width <= 0 {
 		width = 80
 	}
+	if managedMode() && m.screen == screenList && m.dashboardPrefix {
+		keys := i18n.T("0–9 ←→ tabs · N connect · G tags · Space menu · Esc cancel", "0–9 ←→ вкладки · N открыть · G теги · Пробел меню · Esc отмена")
+		if width < 78 {
+			keys = i18n.T("0–9 ←→ tabs · N open · G tags · Esc", "0–9 ←→ вкладки · N открыть · G теги · Esc")
+		}
+		return fitLine("  "+selectedStyle.Render(i18n.T(" CONTROL ", " УПРАВЛЕНИЕ "))+" "+keys, width)
+	}
 	lines := wrapHelpItems(m.listHelpItems(selectedCount, hasBackgroundResult), width)
 	rendered := make([]string, len(lines))
 	for i, line := range lines {
@@ -3253,6 +3272,16 @@ func (m *tuiModel) renderListHelp(selectedCount int, hasBackgroundResult bool) s
 }
 
 func (m *tuiModel) listHelpItems(selectedCount int, hasBackgroundResult bool) []helpItem {
+	if managedMode() && m.screen == screenList {
+		return []helpItem{
+			{Key: "Ctrl+G", Action: i18n.T("controls", "управление")},
+			{Key: "Tab", Action: i18n.T("focus", "фокус")},
+			{Key: "Enter", Action: i18n.T("open", "открыть")},
+			{Key: "/", Action: i18n.T("search", "поиск")},
+			{Key: "?", Action: i18n.T("help", "справка")},
+			{Key: "q", Action: i18n.T("quit", "выход")},
+		}
+	}
 	if modernSidebar() && m.screen != screenSearch {
 		return []helpItem{{Key: "Tab/Shift+Tab", Action: i18n.T("focus", "фокус")}, {Key: "←↑↓→", Action: i18n.T("navigate", "навигация")}, {Key: "m / /", Action: i18n.T("menu / search", "меню / поиск")}, {Key: "Enter", Action: i18n.T("open", "открыть")}, {Key: "?", Action: i18n.T("help", "справка")}, {Key: "q", Action: i18n.T("quit", "выход")}}
 	}
