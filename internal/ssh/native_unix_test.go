@@ -86,7 +86,8 @@ func TestNativeSSHPreservesTTYSizeTermAndInput(t *testing.T) {
 				if err = cmd.Wait(); err != nil {
 					t.Fatal(err)
 				}
-				if !strings.Contains(output.String(), "1b 5b 32 31 7e") {
+				// BSD od pads each byte with extra spaces.
+				if !strings.Contains(strings.Join(strings.Fields(output.String()), " "), "1b 5b 32 31 7e") {
 					t.Fatalf("F10 bytes changed: %q", output.String())
 				}
 				return
